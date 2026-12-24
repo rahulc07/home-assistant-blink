@@ -57,6 +57,7 @@ class BlinkSensor(BlinkEntity, SensorEntity):
         if key == "temperature":
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_native_unit_of_measurement = UnitOfTemperature.FAHRENHEIT
+            self._attr_suggested_display_precision = 1
         if key == "rssi":
             self._attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
             self._attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
