@@ -14,6 +14,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .clips import Library
 from .const import DOMAIN, POLL_SECONDS
 from .devices import devices
 from .push import ActivityFeed
@@ -76,6 +77,7 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
         self._command_lock = asyncio.Lock()
         self._details = {}
         self.activity = ActivityFeed(self, entry)
+        self.library = Library(self)
 
     @callback
     def _save_tokens(self):
