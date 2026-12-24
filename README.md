@@ -1,0 +1,26 @@
+# Blink Security for Home Assistant
+
+Experimental custom integration for Blink Video Doorbell, Mini (Owl) and Sync Module 2. Uses Blink's cloud via blinkpy, not a direct LAN connection. **Live view is not yet working on the tested cameras.** Keep the Blink app available and do not rely on this preview for security alerts.
+
+## Install
+
+Target: Home Assistant 2026.10 or newer. Back up first. Avoid loading the built-in Blink integration alongside this one because the blinkpy versions may conflict.
+
+- **Manual / HAOS:** Copy `custom_components/blink_security` into `/config/custom_components/` using Samba or SSH. Verify `/config/custom_components/blink_security/manifest.json` exists. Do not copy the entire repository or `.secrets/`.
+- **HACS:** Once the integration is published, add `https://github.com/rahulc07/home-assistant-blink` under HACS → Custom repositories as an Integration, then download Blink Security. Use manual installation for unpublished changes.
+
+Restart Home Assistant. Under **Settings → Devices & services → Add integration → Blink Security**, enter your credentials and complete Blink verification. HA stores session tokens separately from any developer login. Protect your HA configuration and backups. Leave the optional Firebase key blank for initial setup. Enable `stream` and `media_source` if not using `default_config`.
+
+## What to expect
+
+- **Discovery:** The developer probe verified sign-in, token reuse and configuration reads on both camera families. HA device and entity behavior still needs user validation. Look for camera thumbnails, snapshot controls, system arm/disarm, motion switches and available battery, temperature, signal and storage diagnostics. Polls are not instantaneous.
+- **Settings:** Sensitivity, night vision and audio recording appear only for recognized settings. Writes must be confirmed by a fresh read. Test changes only when safe and restore original settings. Both models report zone capabilities, but the mask layout and privacy controls are not verified. No zone editor or privacy shutter is provided.
+- **Clips:** Media → Blink Security → Cloud or USB. Playback of USB recordings requests an upload through Blink; this is not local-only. See [hardware checks](docs/HARDWARE.md) for history limits and playback tests.
+- **Events:** Opt in via integration options using a compatible Blink Android Firebase API key. No key is bundled. Without registration there are no push events or polling fallback. Listen for `blink_security_event` in Developer Tools; filter `event_type` (`motion` or `ring`) and `camera_key` in automations. Push delivery has not been validated on hardware.
+- **Live view:** The loopback relay passed synthetic video tests, but Mini returned a self-signed certificate (TLS error 18) and Doorbell returned HTTP 400, Blink code 2429, without a stream URL. The meaning of that code is unconfirmed. Certificate verification remains enabled. Two-way talk is not implemented.
+
+## Development
+
+Use a virtual environment and `pip install -r requirements_test.txt`, then `pytest && ruff check .`. Tests use mocks and local synthetic media. See [design notes](docs/DESIGN.md) for research, not a list of shipped features.
+
+For authorized device testing only, `.venv/bin/python -m scripts.probe` reads `.secrets/creds` (email and password on separate lines) on first login. Enter the PIN locally. `.secrets/session.json` holds reusable bearer credentials; never share it. A cached session does not fall back to password login. `--live` briefly wakes cameras to check transport without saving footage. Do not retry repeatedly on authentication or service errors. Never post raw account responses, logs containing identifiers, verification codes or stream URLs.
