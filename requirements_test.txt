@@ -1,0 +1,10 @@
+pytest-homeassistant-custom-component==0.13.375
+blinkpy==0.26.0
+firebase-messaging==0.4.5
+ruff==0.17.8
+PyTurboJPEG==1.8.3
+av==19.0.0
+numpy==2.3.2
+ha-ffmpeg==3.2.2
+go2rtc-client==0.4.0
+habluetooth==7.1.2

@@ -1,0 +1,28 @@
+{
+  "title": "Blink Security",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Blink",
+        "description": "Use your Blink app credentials. Home Assistant saves session tokens, not your password.",
+        "data": {"username": "Email address", "password": "Password"}
+      },
+      "pin": {
+        "title": "Verify your Blink login",
+        "description": "Enter the six-digit code sent by Blink.",
+        "data": {"pin": "Verification code"}
+      }
+    },
+    "error": {
+      "invalid_auth": "Blink rejected the login. Check your credentials before trying again.",
+      "invalid_pin": "The code was not accepted. Check it or restart setup if it expired.",
+      "cannot_connect": "Cannot connect to Blink. Try again later."
+    },
+    "abort": {
+      "incomplete_login": "Blink did not return account details. Try again later.",
+      "already_configured": "This Blink account is already configured.",
+      "wrong_account": "Sign in with the original Blink account.",
+      "reauth_successful": "Blink was successfully reauthenticated."
+    }
+  }
+}

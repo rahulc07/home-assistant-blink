@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+# never commit credentials or captures
+.env
+.env.*
+secrets*.json
+probe_output/
+captures/
+*.pcap
+.pi/
+.secrets/
+dist/
