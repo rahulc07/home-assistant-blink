@@ -1,6 +1,6 @@
 # Blink Security for Home Assistant
 
-Experimental custom integration for Blink Video Doorbell, Mini (Owl) and Sync Module 2. Uses Blink's cloud via blinkpy, not a direct LAN connection. **Mini video verified directly; HA playback and Doorbell video still need testing.** Keep the Blink app available and do not rely on this preview for security alerts.
+Experimental custom integration for Blink Video Doorbell, Mini (Owl) and Sync Module 2. Uses Blink's cloud via blinkpy, not a direct LAN connection. **Mini live view with sound is confirmed on Home Assistant OS; Doorbell video still needs testing.** Keep the Blink app available and do not rely on this preview for security alerts.
 
 ## Install
 

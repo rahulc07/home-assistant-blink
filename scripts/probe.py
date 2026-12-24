@@ -123,7 +123,7 @@ async def main():
         return 1
     async with ClientSession(timeout=ClientTimeout(total=30)) as session:
         blink = Blink(session=session)
-        from custom_components.blink_security.coordinator import SessionAuth
+        from custom_components.blink_security.auth import SessionAuth
 
         cached = SESSION.exists()
         try:

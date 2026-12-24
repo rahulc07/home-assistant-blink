@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import aiohttp
 from blinkpy import api
-from blinkpy.auth import Auth, UnauthorizedError
+from blinkpy.auth import UnauthorizedError
 from blinkpy.blinkpy import Blink, BlinkSetupError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -14,35 +14,13 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .auth import SessionAuth
 from .clips import Library
 from .const import DOMAIN, POLL_SECONDS
 from .devices import devices
 from .push import ActivityFeed
 
 _LOGGER = logging.getLogger(__name__)
-
-
-class SessionAuth(Auth):
-    """Use blinkpy's OAuth v2 refresh, never a fallback password login."""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._lock = asyncio.Lock()
-
-    async def refresh_tokens(self, refresh=False):
-        # Auth.query calls this before every request near expiry. A poll and
-        # a button press must not rotate the same refresh token concurrently.
-        async with self._lock:
-            if not self.need_refresh():
-                return True
-            tokens = await api.oauth_refresh_token(
-                self, self.refresh_token, self.hardware_id
-            )
-            if not tokens or not tokens.get("access_token"):
-                raise UnauthorizedError
-            self.login_response = {"refresh_token": self.refresh_token, **tokens}
-            self.extract_login_info()
-            return True
 
 
 async def _check_status(response: aiohttp.ClientResponse) -> None:
