@@ -101,13 +101,13 @@ class BlinkEntity(BaseCoordinatorEntity[BlinkCoordinator]):
             if enabled
             else api.request_motion_detection_disable
         )
-        await self.coordinator.command(
+        if not await self.coordinator.command(
             request,
             self.device.network,
             self.device.id,
             camera_type=self.device.camera_type,
-        )
-        if self.motion_enabled is not enabled:
+            confirm=lambda: self.motion_enabled is enabled,
+        ):
             raise HomeAssistantError(
                 "Blink did not confirm the motion setting. Check the Blink app."
             )

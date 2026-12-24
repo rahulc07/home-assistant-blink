@@ -21,6 +21,9 @@ from .devices import devices
 from .push import ActivityFeed
 
 _LOGGER = logging.getLogger(__name__)
+BUSY = 307  # "System is busy, please wait"
+BUSY_DELAYS = (0, 1, 2, 3, 4, 5, 5)
+CONFIRM_DELAYS = (0, 2, 3)
 
 
 async def _check_status(response: aiohttp.ClientResponse) -> None:
@@ -53,6 +56,9 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
         )
         self.blink.setup_urls()
         self._command_lock = asyncio.Lock()
+        self._live_allowed = asyncio.Event()
+        self._live_allowed.set()
+        self.relays = set()
         self._details = {}
         self.private: set[str] = set(entry.data.get("private", ()))
         self.activity = ActivityFeed(self, entry)
@@ -85,14 +91,44 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
         )
         self.async_update_listeners()
 
-    async def command(self, request, *args, **kwargs):
-        """Serialize commands, then re-read Blink rather than assuming success."""
-        async with self._command_lock:
-            try:
+    async def wait_until_free(self):
+        """Hold back a new live view while a change needs the camera."""
+        await self._live_allowed.wait()
+
+    async def _send(self, request, *args, **kwargs):
+        """Send a change, making room for it if a live view is in the way.
+
+        Blink refuses every change in a system while one of its cameras is
+        streaming. Players reconnect by themselves, so end our own streams,
+        and hold new ones back until the change is through.
+        """
+        try:
+            for delay in BUSY_DELAYS:
+                await asyncio.sleep(delay)
                 async with asyncio.timeout(45):
                     result = await request(self.blink, *args, **kwargs)
-                if not isinstance(result, dict) or result.get("error"):
-                    raise HomeAssistantError("Blink did not accept the command.")
+                if not isinstance(result, dict) or result.get("code") != BUSY:
+                    return result
+                if self._live_allowed.is_set():
+                    self._live_allowed.clear()
+                    for relay in self.relays:
+                        relay.drop()
+        finally:
+            self._live_allowed.set()
+        raise HomeAssistantError(
+            "Blink is busy, so nothing was changed. If live view is open in the "
+            "Blink app, close it and try again."
+        )
+
+    async def command(self, request, *args, confirm=None, **kwargs):
+        """Serialize commands, then re-read Blink rather than assuming success.
+
+        `confirm` returns whether the new state is visible, which can take
+        Blink a few seconds. The result is whether it was confirmed.
+        """
+        async with self._command_lock:
+            try:
+                result = await self._send(request, *args, **kwargs)
             except UnauthorizedError as err:
                 assert self.config_entry is not None
                 self.config_entry.async_start_reauth(self.hass)
@@ -101,11 +137,20 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
                 raise HomeAssistantError(
                     "Blink command failed. Check the Blink app."
                 ) from err
-            await self.async_refresh()
-            if not self.last_update_success:
-                raise HomeAssistantError(
-                    "Could not confirm command. Check the Blink app."
-                )
+            if not isinstance(result, dict) or result.get("error"):
+                raise HomeAssistantError("Blink did not accept the command.")
+            if result.get("code"):
+                raise HomeAssistantError(f"Blink refused: {result.get('message')}")
+            for delay in CONFIRM_DELAYS:
+                await asyncio.sleep(delay)
+                await self.async_refresh()
+                if not self.last_update_success:
+                    raise HomeAssistantError(
+                        "Could not confirm command. Check the Blink app."
+                    )
+                if confirm is None or confirm():
+                    return True
+            return False
 
     async def _add_details(self, data: dict):
         """Supplement homescreen bars with temperature/RSSI from config, if present."""

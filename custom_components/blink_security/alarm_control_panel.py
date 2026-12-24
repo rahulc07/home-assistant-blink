@@ -41,8 +41,11 @@ class BlinkAlarm(BlinkEntity, AlarmControlPanelEntity):
 
     async def _set_armed(self, armed):
         request = api.request_system_arm if armed else api.request_system_disarm
-        await self.coordinator.command(request, self.device.network)
-        if self.row.get("armed") is not armed:
+        if not await self.coordinator.command(
+            request,
+            self.device.network,
+            confirm=lambda: self.row.get("armed") is armed,
+        ):
             raise HomeAssistantError(
                 "Blink did not confirm the new alarm state. Check the Blink app."
             )

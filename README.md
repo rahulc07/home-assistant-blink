@@ -12,7 +12,8 @@ An unofficial integration for Blink Mini and Video Doorbell cameras with a Sync 
 | Live view with sound | Mini confirmed on Home Assistant OS. Doorbell not tested (it was offline) |
 | Motion events from USB recordings | Checked against a real Mini and Sync Module 2, minutes after the event |
 | Offline camera detection, zones and settings reads | Checked against real devices |
-| Snapshots, arm/disarm, motion switch, clip playback, changing settings | Automated tests only |
+| Motion detection switch, including during live view | Works on a real Mini |
+| Snapshots, arm/disarm, clip playback, other settings | Automated tests only |
 | Push-to-talk, saving changed motion zones | Automated and browser tests only |
 | Instant alerts (push) and doorbell presses | Registration works; **no alert has been seen arriving yet** |
 | Live view after Blink ends a session (its help pages say 60 seconds without a subscription) | Simulated only: the WebRTC player resumed at once, the HLS fallback paused 10 seconds or longer |
@@ -38,7 +39,7 @@ Then go to **Settings → Devices & services → Add integration → Blink Secur
 - **Live view:** open the camera. The first picture can take about 10 seconds. The player may start muted. Viewing wakes the camera and uses battery on battery models, and keeps renewing while a player is open, so avoid always-on dashboards.
 - **Clips:** Media → Blink Security → USB or Cloud. Playing a USB clip makes the Sync Module upload it through Blink. Clips over 32 MiB are refused, and nothing is deleted or saved automatically.
 - **Events:** use each camera's Motion and Doorbell event entities, or the `blink_security_event` bus event with `event_type` (`motion` or `ring`), `camera_key` and `source`.
-- **Settings:** motion sensitivity, night vision, audio recording and motion detection. Each change is read back from Blink, and you get an error if it was not confirmed.
+- **Settings:** motion sensitivity, night vision, audio recording and motion detection. Each change is read back from Blink, and you get an error if it was not confirmed. Blink refuses changes while a camera is streaming, so an open live view pauses for several seconds and then resumes. Live view in the Blink app has to be closed by hand.
 - **Privacy mode (Home Assistant only):** hides one camera's picture, live view, snapshots and talk in Home Assistant. It does **not** turn the camera off: the Blink app still works and Blink still records. Blink offers no switch for that. To stop recording, turn off motion detection.
 
 ### Events: recordings or alerts

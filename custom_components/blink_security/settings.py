@@ -32,7 +32,9 @@ async def _update(blink, device, field, value):
         return None
     async with response:
         if not 200 <= response.status < 300:
-            return None
+            # Blink explains refusals, such as being busy, in the body.
+            result = await response.json(content_type=None)
+            return result if isinstance(result, dict) and "code" in result else None
         if response.status == 204:
             return {}
         result = await response.json(content_type=None)
@@ -55,15 +57,24 @@ class Setting(BlinkEntity):
         super().__init__(coordinator, device, self.field)
 
     async def change(self, value):
-        coordinator = self.coordinator
-        # Expire the values so they are read again, but keep them if that fails.
-        known = coordinator._details.get(self.device, (None, {}))[1]
-        coordinator._details[self.device] = (None, known)
-        await coordinator.command(
-            _update, self.device, self.write_field or self.field, value
-        )
-        actual = coordinator._details.get(self.device, (None, {}))[1].get(self.field)
-        if actual != value:
+        details = self.coordinator._details
+
+        def confirmed():
+            known = details.get(self.device, (None, {}))[1]
+            if known.get(self.field) == value:
+                return True
+            # Expire the values so they are read again, but keep them meanwhile.
+            details[self.device] = (None, known)
+            return False
+
+        confirmed()
+        if not await self.coordinator.command(
+            _update,
+            self.device,
+            self.write_field or self.field,
+            value,
+            confirm=confirmed,
+        ):
             raise HomeAssistantError(
                 "Blink did not confirm the setting. Check the camera in the app."
             )

@@ -16,6 +16,16 @@ def enable_integration(enable_custom_integrations):
     yield
 
 
+@pytest.fixture(autouse=True)
+def no_command_delays():
+    base = "custom_components.blink_security.coordinator."
+    with (
+        patch(base + "BUSY_DELAYS", (0,) * 4),
+        patch(base + "CONFIRM_DELAYS", (0, 0)),
+    ):
+        yield
+
+
 @pytest.fixture
 def credentials():
     return {

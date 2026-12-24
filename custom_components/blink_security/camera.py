@@ -35,6 +35,7 @@ class BlinkCamera(BlinkEntity, Camera):
         self._last_url = None
         self._image_lock = asyncio.Lock()
         self._relay = CameraRelay(coordinator.hass, self._open_session)
+        coordinator.relays.add(self._relay)
         if device.group in ("doorbells", "owls") and self.row.get("serial"):
             self._attr_supported_features = CameraEntityFeature.STREAM
 
@@ -42,6 +43,7 @@ class BlinkCamera(BlinkEntity, Camera):
         # HA caches the loopback URL, so guard the actual connection too.
         if not self.available or self.private:
             raise LiveViewError("Camera unavailable")
+        await self.coordinator.wait_until_free()
         return await open_session(
             self.coordinator.blink, self.device, self.row.get("serial")
         )
@@ -56,6 +58,7 @@ class BlinkCamera(BlinkEntity, Camera):
         return await self._relay.source()
 
     async def async_will_remove_from_hass(self):
+        self.coordinator.relays.discard(self._relay)
         await self._relay.close()
         await super().async_will_remove_from_hass()
 

@@ -1,5 +1,6 @@
 """HA entity and service behavior for a synthetic Sync Module 2 network."""
 
+import asyncio
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
@@ -307,3 +308,64 @@ async def test_privacy_mode(hass, entry, setup, socket_enabled):
     await call(hass, switch, "turn_off")
     assert await async_get_stream_source(hass, "camera.desk")
     assert entry.data["private"] == []
+
+
+BUSY = {"message": "System is busy, please wait", "code": 307}
+
+
+async def test_change_during_live_view(hass, setup, home):
+    """Blink refuses changes while streaming: pause ours, change, resume."""
+    camera = hass.data["camera"].get_entity("camera.desk")
+    streaming, opened = True, []
+
+    def drop():
+        nonlocal streaming
+        streaming = False
+        # A player that reconnects at once must wait for the change.
+        opened.append(hass.async_create_task(camera._open_session()))
+
+    async def enable(blink, network, device, camera_type):
+        await asyncio.sleep(0)
+        if streaming:
+            return BUSY
+        assert not opened[0].done()
+        home["owls"][0]["enabled"] = True
+        return {"state": "done"}
+
+    with (
+        patch.object(camera._relay, "drop", side_effect=drop),
+        patch("blinkpy.api.request_motion_detection_enable", side_effect=enable),
+        patch("custom_components.blink_security.camera.open_session") as session,
+    ):
+        await call(hass, "switch.desk_motion_detection", "turn_on")
+        assert hass.states.get("switch.desk_motion_detection").state == "on"
+        assert len(opened) == 1
+        await opened[0]
+        session.assert_awaited_once()
+
+
+async def test_busy_elsewhere_is_explained(hass, setup):
+    with (
+        patch("blinkpy.api.request_motion_detection_enable", return_value=BUSY) as send,
+        pytest.raises(HomeAssistantError, match="nothing was changed"),
+    ):
+        await call(hass, "switch.desk_motion_detection", "turn_on")
+    assert send.await_count == 4
+    await asyncio.wait_for(setup.wait_until_free(), 1)
+
+
+async def test_slow_confirmation(hass, setup, home, homescreen):
+    reads = 0
+
+    def read():
+        nonlocal reads
+        reads += 1
+        home["owls"][0]["enabled"] = reads > 1
+        return deepcopy(home)
+
+    homescreen.return_value.json.side_effect = read
+    with patch(
+        "blinkpy.api.request_motion_detection_enable", return_value={"state": "done"}
+    ):
+        await call(hass, "switch.desk_motion_detection", "turn_on")
+    assert hass.states.get("switch.desk_motion_detection").state == "on"
