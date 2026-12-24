@@ -1,5 +1,7 @@
 """Blink Security integration."""
 
+from pathlib import Path
+
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
@@ -19,9 +21,23 @@ PLATFORMS = (
 
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
-    from .media_source import ClipView
+    from homeassistant.components import websocket_api
+    from homeassistant.components.http import StaticPathConfig
 
+    from .media_source import ClipView
+    from .talk import handle_talk
+
+    websocket_api.async_register_command(hass, handle_talk)
     hass.http.register_view(ClipView())
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                "/blink_security/blink-talk.js",
+                str(Path(__file__).with_name("blink-talk.js")),
+                False,
+            )
+        ]
+    )
     return True
 
 

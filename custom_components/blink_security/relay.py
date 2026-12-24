@@ -6,6 +6,7 @@ import secrets
 import ssl
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
+from typing import TYPE_CHECKING
 
 import aiohttp
 from aiohttp import web
@@ -13,6 +14,9 @@ from blinkpy.auth import UnauthorizedError
 from homeassistant.core import HomeAssistant
 
 from .liveview import LiveSession, media
+
+if TYPE_CHECKING:
+    from .talk import Talk
 
 _LOGGER = logging.getLogger(__name__)
 _IDLE_SECONDS = 3
@@ -36,6 +40,7 @@ class CameraRelay:
         self._idle: asyncio.TimerHandle | None = None
         self._retry_after = 0.0
         self._closed = False
+        self.talk: Talk | None = None
         self.session: LiveSession | None = None
 
     async def source(self) -> str | None:
@@ -135,6 +140,8 @@ class CameraRelay:
             # Never log upstream exception messages, which can contain URLs.
             _LOGGER.warning("Blink live view stopped (%s)", type(err).__name__)
         finally:
+            if self.talk:
+                self.talk.stop()
             self.session = None
             for queue in self._queues:
                 self._end(queue)

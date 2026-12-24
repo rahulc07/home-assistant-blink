@@ -17,10 +17,28 @@ Restart Home Assistant. Under **Settings → Devices & services → Add integrat
 - **Settings:** Sensitivity, night vision and audio recording appear only for recognized settings. Writes must be confirmed by a fresh read. Test changes only when safe and restore original settings. Both models report zone capabilities, but the mask layout and privacy controls are not verified. No zone editor or privacy shutter is provided.
 - **Clips:** Media → Blink Security → Cloud or USB. Playback of USB recordings requests an upload through Blink; this is not local-only. See [hardware checks](docs/HARDWARE.md) for history limits and playback tests.
 - **Events:** Opt in via integration options using a compatible Blink Android Firebase API key. No key is bundled. Without registration there are no push events or polling fallback. Listen for `blink_security_event` in Developer Tools; filter `event_type` (`motion` or `ring`) and `camera_key` in automations. Push delivery has not been validated on hardware.
-- **Live view:** The Mini delivered decodable H.264 video with AAC tracks via a dedicated, pinned Blink relay certificate. Keep `blink-immis.pem` alongside the Python files. The Doorbell was offline during testing. Certificate verification remains enabled. Two-way talk is not implemented.
+- **Live view:** The Mini delivered decodable H.264 video with AAC tracks via a dedicated, pinned Blink relay certificate. Keep `blink-immis.pem` alongside the Python files. The Doorbell was offline during testing. Certificate verification remains enabled. Push-to-talk is experimental; see below.
 
 ## Development
 
 Use a virtual environment and `pip install -r requirements_test.txt`, then `pytest && ruff check .`. Tests use mocks and local synthetic media. See [design notes](docs/DESIGN.md) for research, not a list of shipped features.
 
 For authorized device testing only, `.venv/bin/python -m scripts.probe` reads `.secrets/creds` (email and password on separate lines) on first login. Enter the PIN locally. `.secrets/session.json` holds reusable bearer credentials; never share it. A cached session does not fall back to password login. `--mini-only` restricts device requests to Minis. `--live` briefly wakes cameras to check transport without saving footage. Do not retry repeatedly on authentication or service errors. Never post raw account responses, logs containing identifiers, verification codes or stream URLs.
+
+## Experimental push-to-talk (admin only)
+
+Use HTTPS and a browser with microphone permission. Under Settings → Dashboards → Resources (advanced mode), add `/blink_security/blink-talk.js` as a **JavaScript module**; the integration serves the file itself. Reload the browser. Add this manual dashboard card, replacing both entity IDs:
+
+```yaml
+type: vertical-stack
+cards:
+  - type: picture-entity
+    entity: camera.desk
+    camera_view: live
+  - type: custom:blink-talk
+    entity: camera.desk
+```
+
+Opening this dashboard can start live view. Use a dedicated view for the Mini, not an always-open screen. Wait for moving video. With someone at the camera expecting the test, hold the button to speak and release to stop. If a microphone permission prompt interrupts the first press, grant permission and press again. Use headphones to avoid feedback. Test listening separately by unmuting the player. The microphone uses the active stream; it does not wake the camera independently. One speaker per camera, maximum 30 seconds per press. Leave the dashboard after testing. No microphone recordings are saved by the integration. Browsers that cannot capture at 16 kHz (Firefox may refuse) are not supported.
+
+AAC framing and control messages are tested offline only. Camera speaker output, browser playback and latency still require hardware validation.

@@ -10,4 +10,4 @@ Test on Home Assistant 2026.10 or later with a backup. Avoid running the built-i
 
 Report only camera model, feature, pass/fail, approximate delay and sanitized error type. Stop after a rate limit or repeated authentication error. Do not share private metadata.
 
-Not implemented in this build: microphone talkback, motion-zone editing, camera privacy mode. The read-only probe showed motion masks and privacy-zone capability, not the mask layout or a privacy switch. Disabling recording or motion isn't a privacy shutter.
+Not implemented in this build: motion-zone editing, camera privacy mode. The read-only probe showed motion masks and privacy-zone capability, not the mask layout or a privacy switch. Disabling recording or motion isn't a privacy shutter.
