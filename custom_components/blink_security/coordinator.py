@@ -145,12 +145,20 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
                 if isinstance(result, dict):
                     details = {
                         k: result[k]
-                        for k in ("wifi_rssi", "temp", "temperature", "wifi")
+                        for k in (
+                            "wifi_rssi",
+                            "temp",
+                            "temperature",
+                            "wifi",
+                            "motion_sensitivity",
+                            "night_vision_control",
+                            "record_audio_enable",
+                        )
                         if k in result
                     }
                 self._details[device] = (now, details)
             for key, val in details.items():
-                row.setdefault(key, val)
+                row[key] = val
 
     async def _async_update_data(self) -> dict:
         try:
