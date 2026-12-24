@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import DOMAIN, POLL_SECONDS
 from .devices import devices
+from .push import ActivityFeed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
         self.blink.setup_urls()
         self._command_lock = asyncio.Lock()
         self._details = {}
+        self.activity = ActivityFeed(self, entry)
 
     @callback
     def _save_tokens(self):

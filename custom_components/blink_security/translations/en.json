@@ -5,12 +5,17 @@
       "user": {
         "title": "Sign in to Blink",
         "description": "Use your Blink app credentials. Home Assistant saves session tokens, not your password.",
-        "data": {"username": "Email address", "password": "Password"}
+        "data": {
+          "username": "Email address",
+          "password": "Password"
+        }
       },
       "pin": {
         "title": "Verify your Blink login",
         "description": "Enter the six-digit code sent by Blink.",
-        "data": {"pin": "Verification code"}
+        "data": {
+          "pin": "Verification code"
+        }
       }
     },
     "error": {
@@ -23,6 +28,17 @@
       "already_configured": "This Blink account is already configured.",
       "wrong_account": "Sign in with the original Blink account.",
       "reauth_successful": "Blink was successfully reauthenticated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Real-time events",
+        "description": "Optional: enter the Blink Android Firebase app API key to register this Home Assistant client with Google and Blink for motion and doorbell notifications. Leave blank to stop listening. This does not unregister the client with Blink.",
+        "data": {
+          "firebase_api_key": "Blink Android Firebase API key"
+        }
+      }
     }
   }
 }

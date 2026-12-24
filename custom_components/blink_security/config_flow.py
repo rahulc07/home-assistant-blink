@@ -12,7 +12,11 @@ else:
     except ImportError:  # Older Home Assistant releases
         import voluptuous as vol
 from blinkpy.auth import Auth, BlinkTwoFARequiredError, LoginError, UnauthorizedError
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers import selector
@@ -37,6 +41,12 @@ class BlinkFlow(ConfigFlow, domain=DOMAIN):
     """Use the same login path for first install and expired refresh tokens."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return PushOptions()
+
     _auth: Auth | None = None
 
     @callback
@@ -123,3 +133,27 @@ class BlinkFlow(ConfigFlow, domain=DOMAIN):
             )
         self._abort_if_unique_id_configured()
         return self.async_create_entry(title="Blink Security", data=data)
+
+
+class PushOptions(OptionsFlowWithReload):
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            key = user_input.get("firebase_api_key", "").strip()
+            return self.async_create_entry(
+                title="", data={"firebase_api_key": key} if key else {}
+            )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Optional("firebase_api_key"): selector.TextSelector(
+                            selector.TextSelectorConfig(
+                                type=selector.TextSelectorType.PASSWORD
+                            )
+                        )
+                    }
+                ),
+                self.config_entry.options,
+            ),
+        )

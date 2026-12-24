@@ -162,3 +162,54 @@ async def test_stream_discovery(hass, setup, socket_enabled):
         assert urls[0] != urls[1]
         assert urls[0] == await async_get_stream_source(hass, "camera.porch")
         post.assert_not_called()
+
+
+async def test_activity_routing(hass, setup, entry):
+    events = []
+    hass.bus.async_listen("blink_security_event", events.append)
+    receive = setup.activity.receive
+    ring = {
+        "category": "media",
+        "event_type": "button_press",
+        "network": "1",
+        "camera": "5",
+        "title": "private",
+    }
+    receive(ring, "one")
+    receive(ring, "one")
+    receive(dict(ring, network="99"), "other")
+    receive(dict(ring, account="99"), "unknown")
+    receive(dict(ring, event_type="pir"), "ambiguous")
+    receive(dict(ring, event_type="pir", camera_name="Desk"), "two")
+    receive(
+        {
+            "category": "motion",
+            "event_type": "cam2sm_motion",
+            "target_id": "5",
+            "camera_name": "Porch",
+        },
+        "three",
+    )
+    await hass.async_block_till_done()
+    assert [e.data for e in events] == [
+        {
+            "config_entry_id": entry.entry_id,
+            "event_type": kind,
+            "camera_key": f"1_{group}_5",
+            "source": "push",
+        }
+        for group, kind in [
+            ("doorbells", "ring"),
+            ("owls", "motion"),
+            ("doorbells", "motion"),
+        ]
+    ]
+    for entity, kind in [
+        ("porch_doorbell", "ring"),
+        ("desk_motion", "motion"),
+        ("porch_motion", "motion"),
+    ]:
+        state = hass.states.get(f"event.{entity}")
+        assert state.attributes["event_type"] == kind
+        assert "private" not in str(state.attributes)
+    assert hass.states.get("event.desk_doorbell") is None

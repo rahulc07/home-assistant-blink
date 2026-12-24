@@ -1,0 +1,243 @@
+"""Optional Android push transport. Never forward raw notification content."""
+
+import asyncio
+import base64
+import json
+import logging
+import secrets
+import time
+from collections import deque
+
+from firebase_messaging.fcmpushclient import FcmPushClient
+from firebase_messaging.fcmregister import FcmRegisterConfig
+from firebase_messaging.proto.android_checkin_pb2 import AndroidCheckinProto
+from firebase_messaging.proto.checkin_pb2 import (
+    AndroidCheckinRequest,
+    AndroidCheckinResponse,
+)
+from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from .const import DOMAIN
+from .devices import devices
+
+_LOGGER = logging.getLogger(__name__)
+PACKAGE = "com.immediasemi.android.blink"
+CERT = "65902c52c99a37502bdd4f342db2180c4c73b578"
+PROJECT = "blink-6c1ea"
+SENDER = "351117235468"
+APP = f"1:{SENDER}:android:14fb3ef63df2a7c2"
+CLIENT = "android-min-sdk/23 fire-core/20.0.0 fire-installations/17.0.0 fire-fcm/22.0.0"
+GOOGLE = "https://android.clients.google.com"
+
+
+async def register(session, key):
+    """Obtain installation and Android checkin credentials for this entry only."""
+    fid = bytearray(secrets.token_bytes(17))
+    fid[0] = 112 | (fid[0] & 15)
+    async with session.post(
+        f"https://firebaseinstallations.googleapis.com/v1/projects/{PROJECT}/installations",
+        headers={
+            "X-Android-Package": PACKAGE,
+            "X-Android-Cert": CERT,
+            "x-goog-api-key": key,
+            "x-firebase-client": CLIENT,
+            "x-firebase-client-log-type": "3",
+        },
+        json={
+            "fid": base64.urlsafe_b64encode(fid).decode()[:22],
+            "appId": APP,
+            "authVersion": "FIS_v2",
+            "sdkVersion": "a:17.0.0",
+        },
+        allow_redirects=False,
+    ) as resp:
+        resp.raise_for_status()
+        installation = (await resp.json())["authToken"]["token"]
+    request = AndroidCheckinRequest(
+        locale="en_US",
+        time_zone="GMT",
+        version=3,
+        checkin=AndroidCheckinProto(type="DEVICE_ANDROID_OS"),
+    )
+    async with session.post(
+        f"{GOOGLE}/checkin",
+        data=request.SerializeToString(),
+        headers={"Content-Type": "application/x-protobuffer"},
+        allow_redirects=False,
+    ) as resp:
+        resp.raise_for_status()
+        identity = AndroidCheckinResponse.FromString(await resp.read())
+    if not identity.android_id or not identity.security_token:
+        raise ValueError("Missing Android identity")
+    device, secret = str(identity.android_id), str(identity.security_token)
+    form = {
+        "app": PACKAGE,
+        "cert": CERT,
+        "device": device,
+        "sender": SENDER,
+        "X-subtype": SENDER,
+        "X-scope": "*",
+        "X-gms_app_id": APP,
+        "X-Goog-Firebase-Installations-Auth": installation,
+        "X-Firebase-Client": CLIENT,
+        "X-Firebase-Client-Log-Type": "1",
+        "X-osv": "29",
+        "X-cliv": "fiid-21.1.1",
+        "X-gmsv": "220217001",
+        "app_ver": "1",
+        "X-app_ver": "1",
+        "X-app_ver_name": "1",
+        "target_ver": "31",
+    }
+    async with session.post(
+        f"{GOOGLE}/c2dm/register3",
+        data=form,
+        headers={"Authorization": f"AidLogin {device}:{secret}"},
+        allow_redirects=False,
+    ) as resp:
+        resp.raise_for_status()
+        name, _, token = (await resp.text()).strip().partition("=")
+    if name != "token" or not token:
+        raise ValueError("Push registration rejected")
+    return {"android_id": device, "security_token": secret, "token": token}
+
+
+class Receiver(FcmPushClient):
+    """Blink sends plain Android app_data rather than Web Push payloads."""
+
+    def _handle_data_message(self, msg):
+        if getattr(msg, "from") != SENDER or msg.category != PACKAGE:
+            return
+        if msg.sent and abs(time.time() - msg.sent / 1000) > 180:
+            return
+        fields = {item.key: item.value for item in msg.app_data}
+        payload = {}
+        for field in ("data", "payload", "message", "notification"):
+            if value := fields.get(field):
+                try:
+                    nested = json.loads(value)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(nested, dict):
+                    payload.update(nested)
+        self.callback({**payload, **fields}, msg.persistent_id or msg.id, None)
+
+
+class ActivityFeed:
+    def __init__(self, coordinator, entry):
+        self.coordinator = coordinator
+        self.entry = entry
+        self.signal = f"{DOMAIN}_{entry.entry_id}_activity"
+        self.seen = deque(maxlen=256)
+        self.receiver = None
+
+    @callback
+    def receive(self, payload, message_id, context=None):
+        category, event = payload.get("category"), payload.get("event_type")
+        if category == "media" and event == "button_press":
+            kind = "ring"
+        elif (
+            category == "motion" and event in ("cloud_motion", "cam2sm_motion")
+        ) or event in ("pir", "cv_motion"):
+            kind = "motion"
+        else:
+            return
+        if str(payload.get("account", self.entry.unique_id)) != self.entry.unique_id:
+            return
+        data = self.coordinator.data
+        target = str(payload.get("camera") or payload.get("target_id"))
+        matches = [
+            d
+            for d in devices(data)
+            if str(d.id) == target
+            and str(d.network) == str(payload.get("network", d.network))
+            and (kind != "ring" or d.group == "doorbells")
+        ]
+        if len(matches) > 1:
+            matches = [
+                d
+                for d in matches
+                if d.lookup(data).get("name") == payload.get("camera_name")
+            ]
+        if len(matches) != 1:
+            return
+        camera = matches[0]
+        key = (camera, kind, message_id)
+        if message_id:
+            if key in self.seen:
+                return
+            self.seen.append(key)
+        self.emit(camera, kind, "push")
+
+    @callback
+    def emit(self, camera, kind, source):
+        hass = self.coordinator.hass
+        async_dispatcher_send(hass, self.signal, camera, kind, source)
+        hass.bus.async_fire(
+            f"{DOMAIN}_event",
+            {
+                "config_entry_id": self.entry.entry_id,
+                "camera_key": camera.key,
+                "event_type": kind,
+                "source": source,
+            },
+        )
+
+    async def start(self):
+        key = self.entry.options.get("firebase_api_key")
+        if not key:
+            return
+        hass = self.coordinator.hass
+        auth = self.coordinator.blink.auth
+        client = str(auth.client_id)
+        try:
+            async with asyncio.timeout(30):
+                if not client.isdecimal():
+                    raise ValueError("Missing Blink client ID")
+                state = self.entry.data.get("push")
+                if not state:
+                    state = await register(async_get_clientsession(hass), key)
+                    hass.config_entries.async_update_entry(
+                        self.entry, data={**self.entry.data, "push": state}
+                    )
+                response = await auth.query(
+                    url=f"{self.coordinator.blink.urls.base_url}/clients/{client}/update",
+                    headers={**auth.header, "Client-Id": client},
+                    reqtype="post",
+                    json_resp=False,
+                    data=json.dumps(
+                        {
+                            "notification_key": state["token"],
+                            "client_name": "Home Assistant",
+                            "app_version": "60.0 (29834864)",
+                            "os_version": "14",
+                        }
+                    ),
+                )
+                if response is None:
+                    raise ValueError("No client response")
+                response.release()
+                if not 200 <= response.status < 300:
+                    raise ValueError("Client update rejected")
+                receiver = Receiver(
+                    self.receive,
+                    FcmRegisterConfig(PROJECT, APP, key, SENDER),
+                    credentials={"gcm": state},
+                )
+                await receiver.start()
+                self.receiver = receiver
+        except Exception as err:
+            # Third party errors may contain the registration token or payload.
+            _LOGGER.warning(
+                "Blink push unavailable (%s); reload to retry", type(err).__name__
+            )
+
+    async def stop(self):
+        if receiver := self.receiver:
+            self.receiver = None
+            await receiver.stop()
+            await asyncio.gather(*receiver.tasks, return_exceptions=True)
+            if receiver.writer:
+                receiver.writer.close()
