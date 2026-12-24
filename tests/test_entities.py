@@ -192,7 +192,7 @@ async def test_activity_routing(hass, setup, entry):
     receive(ring, "one")
     receive(ring, "one")
     receive(dict(ring, network="99"), "other")
-    receive(dict(ring, account="99"), "unknown")
+    receive(dict(ring, account_id="99"), "unknown")
     receive(dict(ring, event_type="pir"), "ambiguous")
     receive(dict(ring, event_type="pir", camera_name="Desk"), "two")
     receive(

@@ -202,3 +202,26 @@ async def test_register_again_after_silent_connection_failure(watch, feed):
         await watch.poll()
         start.assert_awaited_once()
     feed.receiver = None
+
+
+@pytest.mark.parametrize(("account", "expected"), [("123", 1), ("999", 0)])
+async def test_receipt_only_for_own_account(hass, watch, feed, account, expected):
+    """Field names as seen in real alerts from a Mini."""
+    alerted = {
+        "category": "media",
+        "event_type": "pir",
+        "camera": "5",
+        "network": "1",
+        "account_id": account,
+        "return_receipt": "true",
+        "unique_id": "transaction",
+    }
+    auth = feed.coordinator.blink.auth
+    with patch.object(auth, "query", return_value=Mock(status=200)) as query:
+        feed.receive(alerted, "real", datetime.now(UTC).timestamp())
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert feed.delivered is bool(expected)
+    assert query.await_count == expected
+    if expected:
+        assert query.call_args.kwargs["url"].endswith("/api/v2/notification")
+        assert "transaction" in query.call_args.kwargs["data"]

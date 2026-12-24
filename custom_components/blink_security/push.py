@@ -168,8 +168,10 @@ class ActivityFeed:
             kind = "motion"
         else:
             return
-        if str(payload.get("account", self.entry.unique_id)) != self.entry.unique_id:
+        account = payload.get("account_id", self.entry.unique_id)
+        if str(account) != self.entry.unique_id:
             return
+        self._send_receipt(payload)
         data = self.coordinator.data
         target = str(payload.get("camera") or payload.get("target_id"))
         matches = [
@@ -195,6 +197,39 @@ class ActivityFeed:
             self.seen.append(key)
         self.delivered = True
         self.report(camera, kind, "push", sent or time.time())
+
+    @callback
+    def _send_receipt(self, payload):
+        """Tell Blink the alert arrived, when it asks, as its app does."""
+        transaction = payload.get("unique_id")
+        if not transaction or str(payload.get("return_receipt")).lower() not in (
+            "1",
+            "true",
+            "yes",
+        ):
+            return
+        blink = self.coordinator.blink
+
+        async def send():
+            try:
+                async with asyncio.timeout(15):
+                    response = await blink.auth.query(
+                        url=f"{blink.urls.base_url}/api/v2/notification",
+                        headers=blink.auth.header,
+                        reqtype="post",
+                        json_resp=False,
+                        data=json.dumps(
+                            {"transaction_id": str(transaction), "status": "RECEIVED"}
+                        ),
+                    )
+                    if response is not None:
+                        response.release()
+            except Exception as err:
+                _LOGGER.debug("Alert receipt not sent (%s)", type(err).__name__)
+
+        self.entry.async_create_background_task(
+            self.coordinator.hass, send(), "Blink alert receipt"
+        )
 
     @callback
     def report(self, camera, kind, source, when):
