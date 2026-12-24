@@ -1,0 +1,131 @@
+"""One authenticated Blink IMMI session, independent of the number of viewers."""
+
+import asyncio
+import json
+import struct
+from collections.abc import AsyncGenerator
+from types import SimpleNamespace
+from typing import cast
+
+from blinkpy import api
+from blinkpy.livestream import BlinkLiveStream
+from homeassistant.util.ssl import client_context
+
+from .devices import Device
+
+_HEADER = struct.Struct(">BII")
+_MAX_PACKET = 1024 * 1024
+
+
+class LiveViewError(Exception):
+    """The camera did not supply usable live media."""
+
+
+class LiveSession(BlinkLiveStream):
+    """Use blinkpy's handshake, keepalive, polling and command cleanup."""
+
+    def add_auth_header_string_field(self, auth_header, field_string, max_length):
+        # blinkpy logs both the serial and the connection ID at debug level.
+        auth_header.extend(
+            struct.pack(f">I{max_length}s", max_length, field_string.encode())
+        )
+
+    async def poll(self):
+        # Do not log raw account responses or mark the command done from two
+        # tasks. Only aclose() owns the command, including on cancellation.
+        reader = self.target_reader
+        assert reader is not None
+        while not reader.at_eof():
+            result = await api.request_command_status(
+                self.camera.sync.blink, self.camera.network_id, self.command_id
+            )
+            if not isinstance(result, dict) or result.get("status_code") != 908:
+                return
+            for row in result.get("commands") or []:
+                if row.get("id") == self.command_id and row.get(
+                    "state_condition"
+                ) not in ("new", "running"):
+                    return
+            await asyncio.sleep(self.polling_interval)
+
+    async def _mark_command_done(self):
+        if self._command_done or not self.command_id:
+            return
+        self._command_done = True
+        async with asyncio.timeout(5):
+            await api.request_command_done(
+                self.camera.sync.blink, self.camera.network_id, self.command_id
+            )
+
+    async def auth(self):
+        # blinkpy 0.26 disables certificate verification in auth(). Require
+        # a verified TLS connection before sending the session token instead.
+        if (
+            self.target.scheme != "immis"
+            or not self.target.hostname
+            or self.target.port != 443
+            or not self.liveview_token
+            or not self.command_id
+            or self.target.username is not None
+        ):
+            raise LiveViewError("Invalid or unsupported Blink stream endpoint")
+        header = self.get_auth_header()
+        self.target_reader, self.target_writer = await asyncio.open_connection(
+            self.target.hostname,
+            443,
+            ssl=client_context(),
+            server_hostname=self.target.hostname,
+        )
+        self.target_writer.write(header)
+        await self.target_writer.drain()
+
+    async def _read_packet(self):
+        # Avoid trusting a network-supplied uint32 as an allocation size.
+        reader = self.target_reader
+        assert reader is not None
+        kind, _, size = _HEADER.unpack(await reader.readexactly(_HEADER.size))
+        if size > _MAX_PACKET:
+            raise LiveViewError("IMMI packet exceeds maximum size")
+        return kind, await reader.readexactly(size)
+
+
+async def open_session(blink, device: Device, serial: str | None) -> LiveSession:
+    """Create, but do not wait for completion of, a long-running live command."""
+    if not serial:
+        raise LiveViewError("Missing camera serial")
+    version = 6 if device.group == "cameras" else 2
+    url = (
+        f"{blink.urls.base_url}/api/v{version}/accounts/{blink.account_id}"
+        f"/networks/{device.network}/{device.group}/{device.id}/liveview"
+    )
+    async with asyncio.timeout(15):
+        response = await api.http_post(
+            blink,
+            url,
+            data=json.dumps({"intent": "liveview", "motion_event_start_time": None}),
+        )
+    if not isinstance(response, dict) or not response.get("server"):
+        raise LiveViewError("Blink did not provide a stream")
+    # Only the fields blinkpy needs for authentication and command lifecycle.
+    camera = SimpleNamespace(
+        serial=serial, network_id=device.network, sync=SimpleNamespace(blink=blink)
+    )
+    stream = LiveSession(camera, response)
+    interval = stream.polling_interval
+    stream.polling_interval = max(1, interval) if isinstance(interval, int) else 15
+    return stream
+
+
+async def media(stream: LiveSession) -> AsyncGenerator[bytes]:
+    """Bound setup time and silent relays, including endless non-media frames."""
+    async with stream:
+        chunks = cast(AsyncGenerator[bytes], stream.iter_mpegts())
+        try:
+            while True:
+                async with asyncio.timeout(20):
+                    chunk = await anext(chunks, None)
+                if chunk is None:
+                    break
+                yield chunk
+        finally:
+            await chunks.aclose()

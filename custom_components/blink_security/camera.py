@@ -6,11 +6,14 @@ import aiohttp
 from blinkpy import api
 from blinkpy.auth import UnauthorizedError
 from homeassistant.components.camera import Camera
+from homeassistant.components.camera.const import CameraEntityFeature
 from homeassistant.exceptions import HomeAssistantError
 from yarl import URL
 
 from .devices import devices
 from .entity import BlinkEntity
+from .liveview import open_session
+from .relay import CameraRelay
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -25,6 +28,23 @@ class BlinkCamera(BlinkEntity, Camera):
         self._image = None
         self._last_url = None
         self._image_lock = asyncio.Lock()
+        self._relay = CameraRelay(coordinator.hass, self._open_session)
+        if device.group in ("doorbells", "owls") and self.row.get("serial"):
+            self._attr_supported_features = CameraEntityFeature.STREAM
+
+    async def _open_session(self):
+        return await open_session(
+            self.coordinator.blink, self.device, self.row.get("serial")
+        )
+
+    async def stream_source(self) -> str | None:
+        if not self.supported_features & CameraEntityFeature.STREAM:
+            return None
+        return await self._relay.source()
+
+    async def async_will_remove_from_hass(self):
+        await self._relay.close()
+        await super().async_will_remove_from_hass()
 
     def _read_state(self):
         self._attr_motion_detection_enabled = self.motion_enabled is True

@@ -1,0 +1,153 @@
+"""Loopback HTTP MPEG-TS source for HA stream and local go2rtc."""
+
+import asyncio
+import logging
+import secrets
+import ssl
+from collections.abc import Awaitable, Callable
+from contextlib import aclosing
+
+import aiohttp
+from aiohttp import web
+from blinkpy.auth import UnauthorizedError
+from homeassistant.core import HomeAssistant
+
+from .liveview import LiveSession, media
+
+_LOGGER = logging.getLogger(__name__)
+_IDLE_SECONDS = 3
+_MAX_VIEWERS = 6
+_QUEUE_SIZE = 64
+
+
+class CameraRelay:
+    """The URL is stable for the entity lifetime; a GET wakes the camera."""
+
+    def __init__(
+        self, hass: HomeAssistant, start: Callable[[], Awaitable[LiveSession]]
+    ):
+        self.hass = hass
+        self._start = start
+        self._url: str | None = None
+        self._runner: web.AppRunner | None = None
+        self._lock = asyncio.Lock()
+        self._queues: set[asyncio.Queue[bytes | None]] = set()
+        self._task: asyncio.Task | None = None
+        self._idle: asyncio.TimerHandle | None = None
+        self._retry_after = 0.0
+        self._closed = False
+        self.session: LiveSession | None = None
+
+    async def source(self) -> str | None:
+        # HA calls stream_source for provider discovery even without a viewer.
+        async with self._lock:
+            if self._closed:
+                return None
+            if self._url is None:
+                path = f"/{secrets.token_urlsafe(32)}/stream.ts"
+                app = web.Application()
+                app.router.add_get(path, self._serve, allow_head=False)
+                runner = web.AppRunner(
+                    app, access_log=None, handler_cancellation=True, shutdown_timeout=2
+                )
+                await runner.setup()
+                try:
+                    await web.TCPSite(runner, "127.0.0.1", 0).start()
+                except BaseException:
+                    await runner.cleanup()
+                    raise
+                self._runner = runner
+                port = runner.addresses[0][1]
+                self._url = f"http://127.0.0.1:{port}{path}"
+            return self._url
+
+    async def _serve(self, request: web.Request) -> web.StreamResponse:
+        if self._closed or len(self._queues) >= _MAX_VIEWERS:
+            raise web.HTTPServiceUnavailable()
+        if self._idle:
+            self._idle.cancel()
+            self._idle = None
+        if self._task is None or self._task.done():
+            if self.hass.loop.time() < self._retry_after:
+                raise web.HTTPServiceUnavailable()
+            self._task = self.hass.async_create_background_task(
+                self._pump(), "Blink live view", eager_start=False
+            )
+        queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=_QUEUE_SIZE)
+        self._queues.add(queue)
+        response = web.StreamResponse(
+            headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store"}
+        )
+        try:
+            while (chunk := await queue.get()) is not None:
+                async with asyncio.timeout(5):
+                    if not response.prepared:
+                        await response.prepare(request)
+                    await response.write(chunk)
+            if not response.prepared:
+                raise web.HTTPBadGateway()
+            return response
+        except (ConnectionError, TimeoutError):
+            response.force_close()
+            return response
+        finally:
+            self._queues.discard(queue)
+            if not self._closed and not self._queues and not self._idle:
+                self._idle = self.hass.loop.call_later(_IDLE_SECONDS, self._stop_idle)
+
+    def _stop_idle(self):
+        self._idle = None
+        if self._task and not self._queues:
+            self._task.cancel()
+
+    @staticmethod
+    def _end(queue):
+        if queue.full():
+            while not queue.empty():
+                queue.get_nowait()
+        queue.put_nowait(None)
+
+    async def _pump(self):
+        try:
+            # Avoid tight reconnect loops on busy cameras. After a normal
+            # session limit HA can reconnect to the same local source URL.
+            self._retry_after = self.hass.loop.time() + 10
+            self.session = await self._start()
+            async with aclosing(media(self.session)) as chunks:
+                async for chunk in chunks:
+                    for queue in tuple(self._queues):
+                        if queue.full():
+                            self._queues.remove(queue)
+                            self._end(queue)
+                        else:
+                            queue.put_nowait(chunk)
+                    if not self._queues and not self._idle:
+                        break
+        except ssl.SSLCertVerificationError:
+            _LOGGER.warning(
+                "Could not verify Blink media relay certificate; refused to send the live token"
+            )
+            self._retry_after = self.hass.loop.time() + 300
+        except (aiohttp.ClientResponseError, UnauthorizedError):
+            self._retry_after = self.hass.loop.time() + 90
+            _LOGGER.warning("Blink refused live view; pausing retries")
+        except Exception as err:
+            # Never log upstream exception messages, which can contain URLs.
+            _LOGGER.warning("Blink live view stopped (%s)", type(err).__name__)
+        finally:
+            self.session = None
+            for queue in self._queues:
+                self._end(queue)
+            self._queues.clear()
+
+    async def close(self):
+        async with self._lock:
+            self._closed = True
+            if self._idle:
+                self._idle.cancel()
+            if self._task:
+                self._task.cancel()
+                await asyncio.gather(self._task, return_exceptions=True)
+            if self._runner:
+                await self._runner.cleanup()
+                self._runner = None

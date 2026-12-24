@@ -4,7 +4,7 @@ from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.components.camera import async_get_image
+from homeassistant.components.camera import async_get_image, async_get_stream_source
 from homeassistant.exceptions import HomeAssistantError
 
 
@@ -24,6 +24,7 @@ async def setup(hass, entry, homescreen, home):
         doorbells=[
             {
                 "name": "Porch",
+                "serial": "fake-lotus",
                 "id": 5,
                 "type": "lotus",
                 "network_id": 1,
@@ -36,6 +37,7 @@ async def setup(hass, entry, homescreen, home):
         owls=[
             {
                 "name": "Desk",
+                "serial": "fake-owl",
                 "id": 5,
                 "type": "owl",
                 "network_id": 1,
@@ -148,3 +150,15 @@ async def test_thumbnails(hass, setup, home):
         with pytest.raises(HomeAssistantError):
             await async_get_image(hass, "camera.desk")
         assert get.await_count == 3
+
+
+async def test_stream_discovery(hass, setup, socket_enabled):
+    with patch("blinkpy.api.http_post") as post:
+        urls = [
+            await async_get_stream_source(hass, f"camera.{name}")
+            for name in ("porch", "desk")
+        ]
+        assert all(url and url.startswith("http://127.0.0.1:") for url in urls)
+        assert urls[0] != urls[1]
+        assert urls[0] == await async_get_stream_source(hass, "camera.porch")
+        post.assert_not_called()
