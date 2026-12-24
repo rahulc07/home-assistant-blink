@@ -27,14 +27,15 @@
       "incomplete_login": "Blink did not return account details. Try again later.",
       "already_configured": "This Blink account is already configured.",
       "wrong_account": "Sign in with the original Blink account.",
-      "reauth_successful": "Blink was successfully reauthenticated."
+      "reauth_successful": "Blink was successfully reauthenticated.",
+      "reconfigure_successful": "Signed in to Blink again."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Real-time events",
-        "description": "Optional: enter the Blink Android Firebase app API key to register this Home Assistant client with Google and Blink for motion and doorbell notifications. Leave blank to stop listening. This does not unregister the client with Blink.",
+        "description": "Optional: enter the Blink Android Firebase app API key to receive motion and doorbell alerts within seconds. This registers Home Assistant with Google and Blink as a notification client. Without it, events come from new recordings and arrive a few minutes late. Leave blank to stop listening; that does not unregister the client with Blink. If you signed in before version 0.2, choose Reconfigure and sign in again first.",
         "data": {
           "firebase_api_key": "Blink Android Firebase API key"
         }

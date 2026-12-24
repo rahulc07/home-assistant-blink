@@ -75,30 +75,72 @@ async def test_cloud_sources(watch):
     ]
 
 
-async def test_no_usb_requests_when_disarmed_or_push_delivering(entry, watch, home):
+async def test_no_usb_requests_while_disarmed(watch, home):
     watch.request.reset_mock()
     home["networks"][0]["armed"] = False
     await watch.poll()
     watch.request.assert_not_called()
     home["networks"][0]["armed"] = True
-    with patch("custom_components.blink_security.push.ActivityFeed.delivering", True):
-        await watch.poll()
-        watch.request.assert_not_called()
     await watch.poll()
     watch.request.assert_called_once()
 
 
-async def test_silent_push_connection_keeps_polling(entry, watch):
+@pytest.fixture
+def feed(entry, watch):
     feed = entry.runtime_data.activity
     feed.receiver = Mock(is_started=Mock(return_value=True), stop=AsyncMock())
     feed.receiver.tasks = []
+    feed.wanted = True
+    return feed
+
+
+def alert(feed, seconds, message):
+    with patch("custom_components.blink_security.push.time.time") as clock:
+        clock.return_value = datetime.now(UTC).timestamp() - seconds
+        feed.receive({"event_type": "pir", "camera": 5, "network": 1}, message)
+
+
+async def test_silent_push_connection_keeps_polling(watch, feed):
     watch.usb.append({"id": 2, "camera_name": "FrontDesk", "created_at": ago(20)})
     assert await watch.poll() == [("1_owls_5", "motion", "usb")]
-    # A real alert proves delivery, and its recording is not reported twice.
-    with patch("custom_components.blink_security.push.time.time") as clock:
-        clock.return_value = datetime.now(UTC).timestamp()
-        feed.receive({"event_type": "pir", "camera": 5, "network": 1}, "alert")
+
+
+async def test_working_push_polls_less_without_duplicates(watch, feed):
+    alert(feed, 150, "one")
+    alert(feed, 20, "two")
     assert feed.delivering
-    feed.receiver.is_started.return_value = False  # Connection lost again.
-    watch.usb.append({"id": 3, "camera_name": "FrontDesk", "created_at": ago(5)})
-    assert await watch.poll() == []
+    for clip, age in ((2, 148), (3, 18)):
+        watch.usb.append(
+            {"id": clip, "camera_name": "FrontDesk", "created_at": ago(age)}
+        )
+    watch.request.reset_mock()
+    for _ in range(3):
+        assert await watch.poll() == []
+    watch.request.assert_called_once()
+    assert feed.delivering
+
+
+async def test_missed_alert_restores_frequent_polling(watch, feed):
+    alert(feed, 150, "one")
+    watch.usb.append({"id": 4, "camera_name": "FrontDesk", "created_at": ago(5)})
+    found = [await watch.poll() for _ in range(3)]
+    assert found.count([("1_owls_5", "motion", "usb")]) == 1
+    assert not feed.delivering
+
+
+async def test_register_again_after_google_ends_connection(entry, watch, feed):
+    dead = feed.receiver
+    dead.do_listen = False
+    with patch.object(feed, "start") as start:
+        await watch.poll()
+        start.assert_awaited_once()
+        dead.stop.assert_awaited_once()
+        feed.receiver = dead
+        await watch.poll()  # Not again within the hour.
+        start.assert_awaited_once()
+        feed.receiver = None  # The new start failed, for example offline.
+        await watch.poll()
+        start.assert_awaited_once()
+        feed.retry_after = 0
+        await watch.poll()
+        assert start.await_count == 2

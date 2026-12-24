@@ -7,6 +7,7 @@ from blinkpy.auth import Auth, BlinkTwoFARequiredError, LoginError
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.blink_security.auth import AndroidAuth
 from custom_components.blink_security.const import DOMAIN
 
 LOGIN = {"username": "person@example.org", "password": "example"}
@@ -33,13 +34,13 @@ async def test_pin(hass, sign_in, credentials):
         result = await start(hass)
     assert result["step_id"] == "pin"
     flow_id = result["flow_id"]
-    with patch.object(Auth, "complete_2fa_login", return_value=False):
+    with patch.object(AndroidAuth, "complete_2fa_login", return_value=False):
         result = await hass.config_entries.flow.async_configure(
             flow_id, {"pin": "123456"}
         )
     assert result["errors"] == {"base": "invalid_pin"}
     with (
-        patch.object(Auth, "complete_2fa_login", sign_in),
+        patch.object(AndroidAuth, "complete_2fa_login", sign_in),
         patch("custom_components.blink_security.async_setup_entry", return_value=True),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -48,7 +49,7 @@ async def test_pin(hass, sign_in, credentials):
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "123"
-    assert result["data"] == credentials
+    assert result["data"] == {**credentials, "oauth_client": "android"}
 
 
 @pytest.mark.parametrize(
@@ -86,3 +87,27 @@ async def test_reauth(hass, entry, credentials, sign_in, wrong_account):
         "wrong_account" if wrong_account else "reauth_successful"
     )
     assert entry.data["token"] == ("test-access" if wrong_account else "new")
+
+
+async def test_reconfigure_moves_old_entry_to_android(hass, entry, sign_in):
+    old = entry.data["hardware_id"]
+    seen = []
+
+    async def startup(auth):
+        seen.append(auth.hardware_id)
+        await sign_in(auth)
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["step_id"] == "user"
+    with (
+        patch.object(Auth, "startup", startup),
+        patch("custom_components.blink_security.async_setup_entry", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], LOGIN
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["oauth_client"] == "android"
+    assert seen[0] != old  # Not reused across app types.
+    assert "password" not in entry.data

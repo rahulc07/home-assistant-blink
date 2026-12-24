@@ -62,6 +62,9 @@ async def test_messages():
 
 @pytest.mark.parametrize("reject", [False, True])
 async def test_options_registration(hass, entry, homescreen, caplog, reject):
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "oauth_client": "android"}
+    )
     homescreen.return_value.headers = {"Client-Id": "11"}
     assert await hass.config_entries.async_setup(entry.entry_id)
     flow = await hass.config_entries.options.async_init(entry.entry_id)
@@ -106,3 +109,12 @@ async def test_client_id_when_header_holds_hardware_uuid():
             get.return_value = bad
             with pytest.raises(ValueError):
                 await push.client_id(blink)
+
+
+async def test_iphone_style_entry_does_not_register(hass, entry, homescreen, caplog):
+    hass.config_entries.async_update_entry(entry, options={"firebase_api_key": "k"})
+    with patch.object(push, "register") as register:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        register.assert_not_called()
+    assert "Reconfigure" in caplog.text
+    assert await hass.config_entries.async_unload(entry.entry_id)

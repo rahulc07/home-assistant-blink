@@ -22,6 +22,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
+from .auth import ANDROID, AndroidAuth
 from .const import DOMAIN
 
 LOGIN = vol.Schema(
@@ -58,14 +59,28 @@ class BlinkFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         return await self.async_step_user()
 
+    async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
+        """Sign in again, for example to switch an older entry to push alerts."""
+        return await self.async_step_user()
+
+    def _existing_entry(self):
+        if self.source == "reauth":
+            return self._get_reauth_entry()
+        if self.source == "reconfigure":
+            return self._get_reconfigure_entry()
+        return None
+
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         errors = {}
         if user_input is not None:
             self.async_remove()
             data = dict(user_input)
-            if self.source == "reauth":
-                data["hardware_id"] = self._get_reauth_entry().data["hardware_id"]
-            self._auth = Auth(
+            entry = self._existing_entry()
+            # Keep the device identity, unless the entry belongs to the older
+            # iPhone-style sign-in: Blink ties an identity to one app type.
+            if entry and entry.data.get("oauth_client") == ANDROID:
+                data["hardware_id"] = entry.data["hardware_id"]
+            self._auth = AndroidAuth(
                 data,
                 no_prompt=True,
                 session=async_create_clientsession(
@@ -126,11 +141,10 @@ class BlinkFlow(ConfigFlow, domain=DOMAIN):
                 "expires_in",
             )
         }
-        if self.source == "reauth":
+        data["oauth_client"] = ANDROID
+        if entry := self._existing_entry():
             self._abort_if_unique_id_mismatch(reason="wrong_account")
-            return self.async_update_reload_and_abort(
-                self._get_reauth_entry(), data=data
-            )
+            return self.async_update_reload_and_abort(entry, data=data)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(title="Blink Security", data=data)
 

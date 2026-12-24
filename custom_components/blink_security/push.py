@@ -20,6 +20,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from .auth import ANDROID
 from .const import DOMAIN
 from .devices import devices
 
@@ -151,7 +152,9 @@ class ActivityFeed:
         self.seen = deque(maxlen=256)
         self.receiver = None
         self.delivered = False
-        self.last_push = {}
+        self.pushed = {}
+        self.retry_after = 0.0
+        self.wanted = False
 
     @callback
     def receive(self, payload, message_id, context=None):
@@ -190,7 +193,7 @@ class ActivityFeed:
                 return
             self.seen.append(key)
         self.delivered = True
-        self.last_push[camera] = time.time()
+        self.pushed.setdefault(camera, deque(maxlen=32)).append(time.time())
         self.emit(camera, kind, "push")
 
     @callback
@@ -212,16 +215,45 @@ class ActivityFeed:
         """True once Blink has really sent an alert over this connection.
 
         Google can accept the connection while Blink never uses the token, so
-        being connected is not enough to stop checking for recordings.
+        being connected is not enough to relax the check for recordings.
         """
         return (
             self.delivered and self.receiver is not None and self.receiver.is_started()
         )
 
+    def was_pushed(self, camera, created):
+        """Whether an alert already covered a recording made at this time."""
+        return any(abs(t - created) < 60 for t in self.pushed.get(camera, ()))
+
+    async def revive(self):
+        """Retry, at most hourly, a failed start or a connection Google ended."""
+        now = self.coordinator.hass.loop.time()
+        if not self.wanted or now < self.retry_after:
+            return
+        if self.receiver:
+            if self.receiver.do_listen:
+                return
+            await self.stop()
+            self.delivered = False
+            # A rejected identity stays rejected, so make a new one.
+            data = {k: v for k, v in self.entry.data.items() if k != "push"}
+            self.coordinator.hass.config_entries.async_update_entry(
+                self.entry, data=data
+            )
+        self.retry_after = now + 3600
+        await self.start()
+
     async def start(self):
         key = self.entry.options.get("firebase_api_key")
         if not key:
             return
+        if self.entry.data.get("oauth_client") != ANDROID:
+            _LOGGER.warning(
+                "Blink sends alerts only to Android-style sign-ins. Choose "
+                "Reconfigure on the Blink Security entry and sign in again"
+            )
+            return
+        self.wanted = True
         hass = self.coordinator.hass
         auth = self.coordinator.blink.auth
         try:

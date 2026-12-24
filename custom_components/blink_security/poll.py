@@ -1,4 +1,4 @@
-"""Derive events from new recordings until push proves it works.
+"""Derive events from new recordings, as a fallback for push alerts.
 
 Slower than push: an event appears after the clip is saved and the next poll.
 """
@@ -40,24 +40,29 @@ class ClipWatcher:
         self.started = time.time()
         self.seen = deque(maxlen=256)
         self.task = None
+        self.skipped = 0
 
     def start(self):
         return self.coordinator.async_add_listener(self._updated)
 
     @callback
     def _updated(self):
-        # Follows the homescreen poll; never overlaps or runs while push works.
-        if (
-            not self.coordinator.last_update_success
-            or self.coordinator.activity.delivering
-            or (self.task and not self.task.done())
+        # Follows the homescreen poll, and never overlaps. While alerts arrive
+        # this is only a safety net, still within MAX_AGE so nothing is missed.
+        if not self.coordinator.last_update_success or (
+            self.task and not self.task.done()
         ):
             return
+        self.skipped += 1
+        if self.coordinator.activity.delivering and self.skipped < 3:
+            return
+        self.skipped = 0
         self.task = self.entry.async_create_background_task(
             self.coordinator.hass, self.check(), "Blink recording check"
         )
 
     async def check(self):
+        await self.coordinator.activity.revive()
         library = self.coordinator.library
         if library.lock.locked():
             return  # Someone is browsing or playing; the Sync Module is busy.
@@ -130,7 +135,9 @@ class ClipWatcher:
         if date.timestamp() < max(self.started, time.time() - MAX_AGE):
             return
         self.seen.append(key)
-        pushed = self.coordinator.activity.last_push.get(camera, 0)
-        if abs(pushed - date.timestamp()) < 60:
-            return  # The same activity already arrived as an alert.
-        self.coordinator.activity.emit(camera, kind, source)
+        activity = self.coordinator.activity
+        if activity.was_pushed(camera, date.timestamp()):
+            return
+        # Blink recorded something it did not alert us to: check often again.
+        activity.delivered = False
+        activity.emit(camera, kind, source)
