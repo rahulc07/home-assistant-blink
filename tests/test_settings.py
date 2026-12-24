@@ -13,7 +13,11 @@ async def camera(hass, entry, home, homescreen):
         doorbells=[dict(id=4, network_id=1, name="Door")],
         owls=[dict(id=5, network_id=1, name="Desk")],
     )
-    door = {"motion_sensitivity": 4, "night_vision_control": "auto"}
+    door = {
+        "motion_sensitivity": 4,
+        "night_vision_control": "unknown",
+        "illuminator_enable_v2": "auto",
+    }
     desk = {"night_vision_control": "unknown", "record_audio_enable": False}
     with (
         patch("blinkpy.api.request_doorbell_config", return_value=door),
@@ -40,7 +44,7 @@ async def test_camera_settings(hass, camera):
             "select.door_night_vision",
             "select_option",
             {"option": "on"},
-            "night_vision_control",
+            "illuminator_enable_v2",
             "on",
         ),
         ("switch.desk_record_audio", "turn_on", {}, "record_audio_enable", True),

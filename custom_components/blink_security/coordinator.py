@@ -152,6 +152,8 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
                             "wifi",
                             "motion_sensitivity",
                             "night_vision_control",
+                            "illuminator_enable_v2",
+                            "illuminator_enable",
                             "record_audio_enable",
                         )
                         if k in result

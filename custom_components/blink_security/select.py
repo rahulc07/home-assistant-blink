@@ -3,22 +3,35 @@
 from homeassistant.components.select import SelectEntity
 from homeassistant.exceptions import ServiceValidationError
 
-from .settings import Setting, configurable
+from .devices import devices
+from .settings import Setting
 
 MODES = ["off", "auto", "on"]
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(
-        NightVision(coordinator, d)
-        for d in configurable(coordinator, NightVision.field)
-        if d.lookup(coordinator.data)[NightVision.field] in MODES
-    )
+    entities = []
+    for device in devices(coordinator.data, "owls", "doorbells"):
+        config = coordinator._details.get(device, (None, {}))[1]
+        for field in (
+            "illuminator_enable_v2",
+            "illuminator_enable",
+            "night_vision_control",
+        ):
+            if config.get(field) in MODES:
+                entities.append(NightVision(coordinator, device, field))
+                break
+    async_add_entities(entities)
 
 
 class NightVision(Setting, SelectEntity):
-    field = "night_vision_control"
+    def __init__(self, coordinator, device, field):
+        # Keep the original entity ID stable across firmware field changes.
+        self.field = "night_vision_control"
+        super().__init__(coordinator, device)
+        self.field = field
+
     _attr_name = "Night vision"
     _attr_options = MODES
 
