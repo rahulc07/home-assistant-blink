@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/rahulc07/home-assistant-blink/issues",
   "loggers": ["blinkpy", "blink_security"],
   "requirements": ["blinkpy==0.26.0", "firebase-messaging==0.4.5"],
-  "version": "0.1.0"
+  "version": "0.1.1"
 }

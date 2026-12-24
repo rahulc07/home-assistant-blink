@@ -231,3 +231,60 @@ async def test_numeric_relay_pin_before_auth(hass, upstream, valid):
     assert kwargs["ssl"].check_hostname
     assert kwargs["ssl"].get_ca_certs(binary_form=True) == [der]
     upstream.done.assert_awaited_once()
+
+
+async def test_reopen_right_after_closing(upstream, relay):
+    """Closing the player and opening it again must not be refused."""
+    url = await relay.source()
+    ts = b"G" + bytes(187)
+    releasing, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_release(*args):
+        releasing.set()
+        await release.wait()
+
+    upstream.done.side_effect = slow_release
+    with patch("custom_components.blink_security.relay._IDLE_SECONDS", 0.01):
+        async with aiohttp.ClientSession() as client, asyncio.timeout(5):
+            upstream.reader.feed_data(packet(0, ts))
+            async with client.get(url) as first:
+                assert await first.content.readexactly(188) == ts
+            await releasing.wait()
+            # A new session needs its own connection to Blink.
+            reader = asyncio.StreamReader()
+            reader.feed_data(packet(0, ts))
+            upstream.tls.return_value = (reader, upstream.writer)
+            upstream.done.side_effect = None
+            again = asyncio.ensure_future(client.get(url))
+            await asyncio.sleep(0.05)
+            release.set()
+            async with await again as second:
+                assert second.status == 200
+                assert await second.content.readexactly(188) == ts
+    assert upstream.post.await_count == 2
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+async def test_retry_when_blink_sends_no_video(upstream, relay, recovers, caplog):
+    """Seen on a real Mini: the session opens, then closes before any media."""
+    ts = b"G" + bytes(187)
+
+    def connect(*args, **kwargs):
+        reader = asyncio.StreamReader()
+        if recovers and upstream.tls.await_count == 3:
+            reader.feed_data(packet(0, ts))
+        else:
+            reader.feed_eof()
+        return reader, upstream.writer
+
+    upstream.tls.side_effect = connect
+    url = await relay.source()
+    with patch("custom_components.blink_security.relay._RETRY_SECONDS", 0):
+        async with aiohttp.ClientSession() as client, asyncio.timeout(5):
+            async with client.get(url) as response:
+                if recovers:
+                    assert await response.content.readexactly(188) == ts
+                else:
+                    assert response.status == 502
+    assert upstream.post.await_count == (3 if recovers else 4)
+    assert ("without sending video" in caplog.text) is not recovers

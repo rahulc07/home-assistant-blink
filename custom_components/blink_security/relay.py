@@ -22,6 +22,8 @@ _LOGGER = logging.getLogger(__name__)
 _IDLE_SECONDS = 3
 _MAX_VIEWERS = 6
 _QUEUE_SIZE = 64
+_ATTEMPTS = 4
+_RETRY_SECONDS = 2
 
 
 class CameraRelay:
@@ -39,6 +41,7 @@ class CameraRelay:
         self._task: asyncio.Task | None = None
         self._idle: asyncio.TimerHandle | None = None
         self._retry_after = 0.0
+        self._stopping = False
         self._closed = False
         self.talk: Talk | None = None
         self.session: LiveSession | None = None
@@ -72,7 +75,14 @@ class CameraRelay:
         if self._idle:
             self._idle.cancel()
             self._idle = None
+        if self._stopping and self._task:
+            # Reopened while the last session is being released: wait for it
+            # rather than joining a stream that is about to end.
+            await asyncio.wait({self._task}, timeout=10)
+        if self._closed:
+            raise web.HTTPServiceUnavailable()
         if self._task is None or self._task.done():
+            self._stopping = False
             if self.hass.loop.time() < self._retry_after:
                 raise web.HTTPServiceUnavailable()
             self._task = self.hass.async_create_background_task(
@@ -102,7 +112,8 @@ class CameraRelay:
 
     def _stop_idle(self):
         self._idle = None
-        if self._task and not self._queues:
+        if self._task and not self._task.done() and not self._queues:
+            self._stopping = True
             self._task.cancel()
 
     @staticmethod
@@ -112,22 +123,34 @@ class CameraRelay:
                 queue.get_nowait()
         queue.put_nowait(None)
 
+    async def _forward(self, session) -> bool:
+        """Copy media to every viewer; return whether any arrived."""
+        received = False
+        async with aclosing(media(session)) as chunks:
+            async for chunk in chunks:
+                received = True
+                for queue in tuple(self._queues):
+                    if queue.full():
+                        self._queues.remove(queue)
+                        self._end(queue)
+                    else:
+                        queue.put_nowait(chunk)
+                if not self._queues and not self._idle:
+                    break
+        return received
+
     async def _pump(self):
         try:
-            # Avoid tight reconnect loops on busy cameras. After a normal
-            # session limit HA can reconnect to the same local source URL.
+            for attempt in range(_ATTEMPTS):
+                if attempt:
+                    # A camera that was just released can accept a session and
+                    # close it before any video. Players wait, so try again.
+                    await asyncio.sleep(_RETRY_SECONDS)
+                self.session = await self._start()
+                if await self._forward(self.session) or not self._queues:
+                    return
+            _LOGGER.warning("Blink closed the live view without sending video")
             self._retry_after = self.hass.loop.time() + 10
-            self.session = await self._start()
-            async with aclosing(media(self.session)) as chunks:
-                async for chunk in chunks:
-                    for queue in tuple(self._queues):
-                        if queue.full():
-                            self._queues.remove(queue)
-                            self._end(queue)
-                        else:
-                            queue.put_nowait(chunk)
-                    if not self._queues and not self._idle:
-                        break
         except ssl.SSLCertVerificationError:
             _LOGGER.warning(
                 "Could not verify Blink media relay certificate; refused to send the live token"
@@ -137,6 +160,9 @@ class CameraRelay:
             self._retry_after = self.hass.loop.time() + 90
             _LOGGER.warning("Blink refused live view; pausing retries")
         except Exception as err:
+            # Avoid tight reconnect loops on a busy camera. Only failures wait:
+            # closing and reopening the player must work immediately.
+            self._retry_after = self.hass.loop.time() + 10
             # Never log upstream exception messages, which can contain URLs.
             _LOGGER.warning("Blink live view stopped (%s)", type(err).__name__)
         finally:
