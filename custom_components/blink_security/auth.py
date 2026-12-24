@@ -38,7 +38,7 @@ class AndroidAuth(Auth):
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
                 "prompt": "login",
-                "hardware_id": self.hardware_id,
+                "hardware_id": str(self.hardware_id),
                 "app_brand": "blink",
                 "app_version": "Version 60.0",
                 "device_brand": "Home Assistant",
