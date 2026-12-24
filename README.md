@@ -15,7 +15,7 @@ An unofficial integration for Blink Mini and Video Doorbell cameras with a Sync 
 | Snapshots, arm/disarm, motion switch, clip playback, changing settings | Automated tests only |
 | Push-to-talk, saving changed motion zones | Automated and browser tests only |
 | Instant alerts (push) and doorbell presses | Registration works; **no alert has been seen arriving yet** |
-| Live view after Blink ends a session | Blink limits session length; the player has to reconnect, which has not been timed |
+| Live view after Blink ends a session (its help pages say 60 seconds without a subscription) | Simulated only: the WebRTC player resumed at once, the HLS fallback paused 10 seconds or longer |
 
 ## Install
 
@@ -35,7 +35,7 @@ Then go to **Settings → Devices & services → Add integration → Blink Secur
 
 ## Using it
 
-- **Live view:** open the camera. The first picture can take about 10 seconds. The player may start muted. Viewing wakes the camera and uses battery on battery models, so avoid always-on dashboards.
+- **Live view:** open the camera. The first picture can take about 10 seconds. The player may start muted. Viewing wakes the camera and uses battery on battery models, and keeps renewing while a player is open, so avoid always-on dashboards.
 - **Clips:** Media → Blink Security → USB or Cloud. Playing a USB clip makes the Sync Module upload it through Blink. Clips over 32 MiB are refused, and nothing is deleted or saved automatically.
 - **Events:** use each camera's Motion and Doorbell event entities, or the `blink_security_event` bus event with `event_type` (`motion` or `ring`), `camera_key` and `source`.
 - **Settings:** motion sensitivity, night vision, audio recording and motion detection. Each change is read back from Blink, and you get an error if it was not confirmed.
