@@ -1,5 +1,7 @@
 """Diagnostics are exposed only when Blink supplies a value."""
 
+from functools import partial
+
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
@@ -8,7 +10,7 @@ from homeassistant.const import (
 )
 
 from .devices import CAMERA_TYPES, devices
-from .entity import BlinkEntity
+from .entity import BlinkEntity, add_when_reported
 
 # Blink's Wi-Fi bars and RSSI are different measurements; only the latter is dBm.
 SENSORS = {
@@ -34,12 +36,14 @@ def value(row, key):
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(
-        BlinkSensor(coordinator, device, key)
-        for device in devices(coordinator.data, *CAMERA_TYPES, "sync_modules")
-        for key in SENSORS
-        if value(device.lookup(coordinator.data), key) is not None
-    )
+
+    def candidates():
+        for device in devices(coordinator.data, *CAMERA_TYPES, "sync_modules"):
+            for key in SENSORS:
+                if value(device.lookup(coordinator.data), key) is not None:
+                    yield (device, key), partial(BlinkSensor, coordinator, device, key)
+
+    add_when_reported(entry, async_add_entities, candidates)
 
 
 class BlinkSensor(BlinkEntity, SensorEntity):

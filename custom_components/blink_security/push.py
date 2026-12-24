@@ -131,6 +131,7 @@ class Receiver(FcmPushClient):
             return
         if msg.sent and abs(time.time() - msg.sent / 1000) > 180:
             return
+        sent = msg.sent / 1000 if msg.sent else None
         fields = {item.key: item.value for item in msg.app_data}
         payload = {}
         for field in ("data", "payload", "message", "notification"):
@@ -141,7 +142,7 @@ class Receiver(FcmPushClient):
                     continue
                 if isinstance(nested, dict):
                     payload.update(nested)
-        self.callback({**payload, **fields}, msg.persistent_id or msg.id, None)
+        self.callback({**payload, **fields}, msg.persistent_id or msg.id, sent)
 
 
 class ActivityFeed:
@@ -152,12 +153,12 @@ class ActivityFeed:
         self.seen = deque(maxlen=256)
         self.receiver = None
         self.delivered = False
-        self.pushed = {}
+        self.history = {}
         self.retry_after = 0.0
         self.wanted = False
 
     @callback
-    def receive(self, payload, message_id, context=None):
+    def receive(self, payload, message_id, sent=None):
         category, event = payload.get("category"), payload.get("event_type")
         if category == "media" and event == "button_press":
             kind = "ring"
@@ -193,8 +194,20 @@ class ActivityFeed:
                 return
             self.seen.append(key)
         self.delivered = True
-        self.pushed.setdefault(camera, deque(maxlen=32)).append(time.time())
-        self.emit(camera, kind, "push")
+        self.report(camera, kind, "push", sent or time.time())
+
+    @callback
+    def report(self, camera, kind, source, when):
+        """Emit activity once, though alerts and recordings both describe it."""
+        history = self.history.setdefault(camera, deque(maxlen=32))
+        for known, other, at in history:
+            # Recordings cannot always tell a press from motion, so a press
+            # covers the motion next to it but not the other way round.
+            if other != source and abs(at - when) < 60 and kind in (known, "motion"):
+                return False
+        history.append((kind, source, when))
+        self.emit(camera, kind, source)
+        return True
 
     @callback
     def emit(self, camera, kind, source):
@@ -221,17 +234,15 @@ class ActivityFeed:
             self.delivered and self.receiver is not None and self.receiver.is_started()
         )
 
-    def was_pushed(self, camera, created):
-        """Whether an alert already covered a recording made at this time."""
-        return any(abs(t - created) < 60 for t in self.pushed.get(camera, ()))
-
     async def revive(self):
         """Retry, at most hourly, a failed start or a connection Google ended."""
         now = self.coordinator.hass.loop.time()
         if not self.wanted or now < self.retry_after:
             return
         if self.receiver:
-            if self.receiver.do_listen:
+            # The library also gives up silently when it cannot connect.
+            alive = not any(task.done() for task in self.receiver.tasks)
+            if self.receiver.do_listen and alive:
                 return
             await self.stop()
             self.delivered = False
@@ -294,7 +305,7 @@ class ActivityFeed:
         except Exception as err:
             # Third party errors may contain the registration token or payload.
             _LOGGER.warning(
-                "Blink push unavailable (%s); reload to retry", type(err).__name__
+                "Blink push unavailable (%s); trying again later", type(err).__name__
             )
 
     async def stop(self):

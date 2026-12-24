@@ -1,10 +1,13 @@
 """The Android sign-in against a scripted Blink OAuth server."""
 
+import asyncio
+import logging
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlencode
 
+import aiohttp
 import pytest
 from blinkpy.auth import BlinkTwoFARequiredError, UnauthorizedError
 
@@ -102,3 +105,46 @@ async def test_android_refresh(status):
             assert auth.token == "new"
             assert session.post.call_args.kwargs["data"]["client_id"] == "android"
         ios.assert_not_called()
+
+
+async def test_outage_is_not_a_wrong_password(auth, server):
+    with (
+        patch("blinkpy.api.oauth_get_signin_page", return_value=None),
+        pytest.raises(aiohttp.ClientError),
+    ):
+        await auth.startup()
+
+
+async def test_refresh_survives_a_caller_that_gives_up():
+    release, saved = asyncio.Event(), Mock()
+    auth = SessionAuth(
+        login_data={"token": "old", "refresh_token": "r", "expiration_date": 1},
+        no_prompt=True,
+        session=Mock(),
+        callback=saved,
+    )
+
+    async def slow(*args):
+        await release.wait()
+        return {"access_token": "new", "refresh_token": "next", "expires_in": 3600}
+
+    with patch("blinkpy.api.oauth_refresh_token", side_effect=slow) as refresh:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.01):
+                await auth.refresh_tokens()
+        waiting = asyncio.ensure_future(auth.refresh_tokens())
+        await asyncio.sleep(0)
+        release.set()
+        assert await waiting
+        refresh.assert_awaited_once()
+    assert auth.refresh_token == "next"
+    saved.assert_called_once()
+
+
+def test_ids_stay_out_of_the_log(caplog):
+    url = "https://rest-u001.example/api/v1/accounts/123456/networks/7890/x?token=abc"
+    logging.getLogger("blinkpy.auth").error("Connection error. Endpoint %s down", url)
+    logging.getLogger("blinkpy.auth").warning("Got text for JSON response: %s", "me@x")
+    assert "/api/v1/accounts/<id>/networks/<id>/x" in caplog.text
+    for secret in ("123456", "7890", "abc", "me@x"):
+        assert secret not in caplog.text

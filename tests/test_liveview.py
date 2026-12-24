@@ -288,3 +288,24 @@ async def test_retry_when_blink_sends_no_video(upstream, relay, recovers, caplog
                     assert response.status == 502
     assert upstream.post.await_count == (3 if recovers else 4)
     assert ("without sending video" in caplog.text) is not recovers
+
+
+async def test_release_a_session_created_after_leaving(upstream):
+    """Closing the player while Blink is still answering must not leak it."""
+    answer, released = asyncio.Event(), asyncio.Event()
+
+    async def post(*args, **kwargs):
+        await answer.wait()
+        return SESSION.copy()
+
+    upstream.post.side_effect = post
+    upstream.done.side_effect = lambda *args: released.set()
+    opening = asyncio.ensure_future(open_session(BLINK, Device("owls", 7, 2), "s"))
+    await asyncio.sleep(0)
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    upstream.done.assert_not_called()
+    answer.set()
+    await asyncio.wait_for(released.wait(), 2)
+    upstream.done.assert_awaited_once_with(BLINK, 7, 42)

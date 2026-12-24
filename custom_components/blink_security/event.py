@@ -1,21 +1,26 @@
 """Map camera activity to HA event entities and an automation bus event."""
 
+from functools import partial
+
 from homeassistant.components.event import EventDeviceClass, EventEntity
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .devices import devices
-from .entity import BlinkEntity
+from .entity import BlinkEntity, add_when_reported
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    entities = []
-    for camera in devices(coordinator.data):
-        entities.append(Activity(coordinator, camera, "motion"))
-        if camera.group == "doorbells":
-            entities.append(Activity(coordinator, camera, "ring"))
-    async_add_entities(entities)
+
+    def candidates():
+        for device in devices(coordinator.data):
+            for kind in (
+                ("motion", "ring") if device.group == "doorbells" else ("motion",)
+            ):
+                yield (device, kind), partial(Activity, coordinator, device, kind)
+
+    add_when_reported(entry, async_add_entities, candidates)
 
 
 class Activity(BlinkEntity, EventEntity):

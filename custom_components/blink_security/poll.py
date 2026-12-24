@@ -16,7 +16,8 @@ from .devices import devices
 
 _LOGGER = logging.getLogger(__name__)
 # Older clips are history (for example after an outage), not current activity.
-MAX_AGE = 300
+# Clips can take minutes to be listed, and checks can be minutes apart.
+MAX_AGE = 600
 # Anything else, such as a saved live view, is not camera activity.
 SOURCES = {
     "button_press": "ring",
@@ -41,8 +42,15 @@ class ClipWatcher:
         self.seen = deque(maxlen=256)
         self.task = None
         self.skipped = 0
+        self.armed = {}
+
+    def _note_armed(self):
+        for network in self.coordinator.data["networks"]:
+            if network.get("armed") is not False:
+                self.armed[str(network.get("id"))] = time.time()
 
     def start(self):
+        self._note_armed()
         return self.coordinator.async_add_listener(self._updated)
 
     @callback
@@ -53,6 +61,7 @@ class ClipWatcher:
             self.task and not self.task.done()
         ):
             return
+        self._note_armed()
         self.skipped += 1
         if self.coordinator.activity.delivering and self.skipped < 3:
             return
@@ -66,9 +75,9 @@ class ClipWatcher:
         library = self.coordinator.library
         if library.lock.locked():
             return  # Someone is browsing or playing; the Sync Module is busy.
-        for source, read in (("usb", self._usb), ("cloud", self._cloud)):
+        for source, read in (("cloud", self._cloud), ("usb", self._usb)):
             try:
-                async with library.lock, asyncio.timeout(30):
+                async with library.lock:
                     found = await read()
             except Exception as err:
                 # Upstream messages can contain account URLs.
@@ -81,16 +90,21 @@ class ClipWatcher:
         data = self.coordinator.data
         found = []
         for hub in devices(data, "sync_modules"):
-            network = next(
-                (n for n in data["networks"] if str(n.get("id")) == str(hub.network)),
-                {},
-            )
+            # Keep looking for a while after disarming: someone coming home is
+            # recorded first and listed later.
+            armed = self.armed.get(str(hub.network), 0)
             if (
                 hub.lookup(data).get("local_storage_status") != "active"
-                or network.get("armed") is False
+                or time.time() - armed > MAX_AGE
             ):
                 continue
-            _, rows = await self.coordinator.library.usb_rows(hub)
+            try:
+                async with asyncio.timeout(30):
+                    _, rows = await self.coordinator.library.usb_rows(hub)
+            except Exception as err:
+                # One busy Sync Module must not hide events from another.
+                _LOGGER.debug("Sync Module list unavailable (%s)", type(err).__name__)
+                continue
             for row in rows:
                 cameras = [
                     d
@@ -104,9 +118,10 @@ class ClipWatcher:
         return found
 
     async def _cloud(self):
-        page = await api.request_clips(
-            self.coordinator.blink, time=time.time() - MAX_AGE
-        )
+        async with asyncio.timeout(30):
+            page = await api.request_clips(
+                self.coordinator.blink, time=time.time() - MAX_AGE
+            )
         found = []
         for row in (page or {}).get("media") or []:
             kind = SOURCES.get(row.get("source"))
@@ -136,8 +151,6 @@ class ClipWatcher:
             return
         self.seen.append(key)
         activity = self.coordinator.activity
-        if activity.was_pushed(camera, date.timestamp()):
-            return
-        # Blink recorded something it did not alert us to: check often again.
-        activity.delivered = False
-        activity.emit(camera, kind, source)
+        if activity.report(camera, kind, source, date.timestamp()):
+            # Blink recorded something it did not alert us to: check often again.
+            activity.delivered = False

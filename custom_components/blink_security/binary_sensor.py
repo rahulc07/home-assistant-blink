@@ -1,19 +1,23 @@
 """Report camera connectivity independently of camera availability."""
 
+from functools import partial
+
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
 from homeassistant.const import EntityCategory
 
 from .devices import connectivity, devices
-from .entity import BlinkEntity
+from .entity import BlinkEntity, add_when_reported
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(
-        Connectivity(coordinator, camera, "connectivity")
-        for camera in devices(coordinator.data)
-    )
+
+    def candidates():
+        for device in devices(coordinator.data):
+            yield device, partial(Connectivity, coordinator, device, "connectivity")
+
+    add_when_reported(entry, async_add_entities, candidates)
 
 
 class Connectivity(BlinkEntity, BinarySensorEntity):

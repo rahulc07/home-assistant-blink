@@ -1,5 +1,7 @@
 # Blink Security for Home Assistant — research & design
 
+> Sections 1–4 are the original research and plan. The README describes what was built.
+
 Domain: `blink_security` (custom integration, HACS). Builds on
 [`blinkpy`](https://github.com/fronzbot/blinkpy) `0.26.0` (MIT) for auth, the
 device model and the REST API; adds live view, push events, two-way talk and
@@ -94,4 +96,8 @@ Key decisions:
 
 ## Push finding (Mini, Dec 2026)
 
-Registration and `clients/{id}/update` both succeeded and the FCM connection stayed up, but two motion recordings produced no alert. blinkpy authorizes with the `ios` OAuth client; ha-blink-live-events, where push works, uses a separate `android` sign-in. Likely but unproven cause. The homescreen `Client-Id` header can hold the hardware UUID; the numeric ID is in `/api/v2/users/info`.
+Registration and `clients/{id}/update` both succeeded and the FCM connection stayed up, but two motion recordings produced no alert. blinkpy authorizes with the `ios` OAuth client; ha-blink-live-events, where push works, uses a separate `android` sign-in. Likely but unproven cause. The integration now signs in with the `android` client: sign-in, refresh, device list, live view, zones and push association all work with it, but no alert has been observed yet because no motion happened during the test. The homescreen `Client-Id` header can hold the hardware UUID; the numeric ID is in `/api/v2/users/info`.
+
+## Sessions and retries
+
+A Mini sometimes accepts a live view and closes it before any media, so the relay retries up to three times while a viewer waits (both go2rtc 1.9.14 and Home Assistant's stream worker waited at least 15 seconds for a slow source). `hassfest` for 2026.10.4 reports only that `blinkpy==0.26.0` differs from the version pinned by the core `blink` integration; the live-view code needs 0.26.

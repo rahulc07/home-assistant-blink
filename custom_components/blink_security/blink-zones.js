@@ -21,7 +21,8 @@ class BlinkZones extends HTMLElement {
     this.grid.onpointermove = e => { if (e.buttons) this.touch(e); };
   }
   touch(e) {
-    const cell = document.elementFromPoint(e.clientX, e.clientY);
+    // Cards live in shadow roots, which document.elementFromPoint cannot see.
+    const cell = this.grid.getRootNode().elementFromPoint(e.clientX, e.clientY);
     const index = this.cells?.indexOf(cell) ?? -1;
     if (index < 0 || this.busy) return;
     // The first cell decides whether this drag switches areas on or off.

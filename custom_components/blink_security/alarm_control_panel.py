@@ -1,5 +1,7 @@
 """Arm or disarm one Blink network at a time."""
 
+from functools import partial
+
 from blinkpy import api
 from homeassistant.components.alarm_control_panel import AlarmControlPanelEntity
 from homeassistant.components.alarm_control_panel.const import (
@@ -9,15 +11,17 @@ from homeassistant.components.alarm_control_panel.const import (
 from homeassistant.exceptions import HomeAssistantError
 
 from .devices import devices
-from .entity import BlinkEntity
+from .entity import BlinkEntity, add_when_reported
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(
-        BlinkAlarm(coordinator, d, "alarm")
-        for d in devices(coordinator.data, "networks")
-    )
+
+    def candidates():
+        for device in devices(coordinator.data, "networks"):
+            yield device, partial(BlinkAlarm, coordinator, device, "alarm")
+
+    add_when_reported(entry, async_add_entities, candidates)
 
 
 class BlinkAlarm(BlinkEntity, AlarmControlPanelEntity):

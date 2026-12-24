@@ -144,6 +144,7 @@ class BlinkFlow(ConfigFlow, domain=DOMAIN):
         data["oauth_client"] = ANDROID
         if entry := self._existing_entry():
             self._abort_if_unique_id_mismatch(reason="wrong_account")
+            data["private"] = entry.data.get("private", [])
             return self.async_update_reload_and_abort(entry, data=data)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(title="Blink Security", data=data)

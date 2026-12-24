@@ -54,6 +54,7 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
         self.blink.setup_urls()
         self._command_lock = asyncio.Lock()
         self._details = {}
+        self.private: set[str] = set(entry.data.get("private", ()))
         self.activity = ActivityFeed(self, entry)
         self.library = Library(self)
 
@@ -73,12 +74,19 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
             },
         )
 
+    @callback
+    def set_private(self, device, private: bool):
+        """Remember privacy mode across restarts, and tell the entities."""
+        (self.private.add if private else self.private.discard)(device.key)
+        entry = self.config_entry
+        assert entry is not None
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "private": sorted(self.private)}
+        )
+        self.async_update_listeners()
+
     async def command(self, request, *args, **kwargs):
         """Serialize commands, then re-read Blink rather than assuming success."""
-        if self._command_lock.locked():
-            raise HomeAssistantError(
-                "Another Blink command is in progress. Try again shortly."
-            )
         async with self._command_lock:
             try:
                 async with asyncio.timeout(45):
@@ -136,7 +144,10 @@ class BlinkCoordinator(DataUpdateCoordinator[dict]):
                         )
                         if k in result
                     }
-                self._details[device] = (now, details)
+                    self._details[device] = (now, details)
+                else:
+                    # Keep the last values and try again on the next poll.
+                    self._details[device] = (None, details)
             for key, val in details.items():
                 row[key] = val
 

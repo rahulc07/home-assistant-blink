@@ -46,6 +46,19 @@ async def setup(hass, entry, homescreen, home):
             }
         ],
     )
+    home["cameras"] = [
+        {
+            "name": "Yard",
+            "serial": "fake-catalina",
+            "id": 8,
+            "type": "catalina",
+            "network_id": 1,
+            "enabled": True,
+            "status": "done",
+            "thumbnail": "777",
+            "battery": "ok",
+        }
+    ]
     homescreen.return_value.json.side_effect = lambda: deepcopy(home)
     with (
         patch(
@@ -230,3 +243,67 @@ async def test_offline_camera_recovers(hass, setup, home):
     await setup.async_refresh()
     assert hass.states.get("camera.porch").state == "idle"
     assert hass.states.get("binary_sensor.porch_connectivity").state == "on"
+
+
+async def test_older_camera_basics(hass, setup):
+    assert hass.states.get("camera.yard").state == "idle"
+    assert hass.states.get("switch.yard_motion_detection").state == "on"
+    assert hass.states.get("event.yard_motion") is not None
+    assert hass.states.get("binary_sensor.yard_connectivity").state == "on"
+    assert await async_get_stream_source(hass, "camera.yard") is None
+
+
+async def test_one_action_on_several_entities(hass, setup, home):
+    """Home Assistant runs these together; none may be refused."""
+    targets = ["switch.porch_motion_detection", "switch.yard_motion_detection"]
+    done = []
+
+    async def disable(blink, network, device, camera_type):
+        done.append(device)
+        group = "doorbells" if device == 5 else "cameras"
+        home[group][0]["enabled"] = False
+        return {"id": 1}
+
+    with patch("blinkpy.api.request_motion_detection_disable", side_effect=disable):
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": targets}, blocking=True
+        )
+    assert sorted(done) == [5, 8]
+    assert {hass.states.get(t).state for t in targets} == {"off"}
+
+
+async def test_camera_added_later_appears_without_reload(hass, setup, home):
+    home["owls"].append({"name": "Den", "id": 9, "type": "owl", "network_id": 1})
+    await setup.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("camera.den") is not None
+    assert hass.states.get("switch.den_motion_detection") is not None
+
+
+async def test_privacy_mode(hass, entry, setup, socket_enabled):
+    switch = "switch.desk_privacy_mode_home_assistant_only"
+    assert hass.states.get(switch).state == "off"
+    relay = hass.data["camera"].get_entity("camera.desk")._relay
+    image = AsyncMock(status=200)
+    image.read.return_value = b"\xff\xd8test"
+    with (
+        patch("blinkpy.api.http_get", return_value=image) as get,
+        patch("blinkpy.api.request_new_image") as capture,
+        patch.object(relay, "drop") as drop,
+    ):
+        await call(hass, switch, "turn_on")
+        drop.assert_called()
+        with pytest.raises(HomeAssistantError):
+            await async_get_image(hass, "camera.desk")
+        with pytest.raises(HomeAssistantError, match="privacy"):
+            await call(hass, "button.desk_refresh_snapshot", "press")
+        get.assert_not_called()
+        capture.assert_not_called()
+    with pytest.raises(HomeAssistantError, match="off"):
+        await async_get_stream_source(hass, "camera.desk")
+    assert await hass.data["camera"].get_entity("camera.desk").stream_source() is None
+    assert await async_get_stream_source(hass, "camera.porch")
+    assert entry.data["private"] == ["1_owls_5"]  # Survives a restart.
+    await call(hass, switch, "turn_off")
+    assert await async_get_stream_source(hass, "camera.desk")
+    assert entry.data["private"] == []

@@ -11,6 +11,28 @@ from .coordinator import BlinkCoordinator
 from .devices import CAMERA_TYPES, MODELS, Device, connectivity
 
 
+@callback
+def add_when_reported(entry, async_add_entities, candidates):
+    """Add entities now, and later when Blink first reports what they need.
+
+    `candidates` yields (key, factory) pairs from the coordinator's data.
+    """
+    known = set()
+
+    @callback
+    def update():
+        new = []
+        for key, make in candidates():
+            if key not in known:
+                known.add(key)
+                new.append(make())
+        if new:
+            async_add_entities(new)
+
+    update()
+    entry.async_on_unload(entry.runtime_data.async_add_listener(update))
+
+
 class BlinkEntity(BaseCoordinatorEntity[BlinkCoordinator]):
     _attr_has_entity_name = True
     _attr_name = None
@@ -63,6 +85,10 @@ class BlinkEntity(BaseCoordinatorEntity[BlinkCoordinator]):
     @property
     def row(self):
         return self.device.lookup(self.coordinator.data)
+
+    @property
+    def private(self):
+        return self.device.key in self.coordinator.private
 
     @property
     def motion_enabled(self):

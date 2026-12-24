@@ -1,10 +1,12 @@
 """Events from new recordings when push is not configured."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from homeassistant.core import callback
 
 
 def ago(seconds):
@@ -19,7 +21,9 @@ async def watch(hass, entry, home, homescreen):
         doorbells=[{"id": 6, "network_id": 1, "name": "Door"}],
     )
     events = []
-    hass.bus.async_listen("blink_security_event", lambda e: events.append(e.data))
+    hass.bus.async_listen(
+        "blink_security_event", callback(lambda e: events.append(e.data))
+    )
     manifest = {"manifest_id": "9", "clips": []}
     cloud = {"media": []}
     with (
@@ -75,14 +79,16 @@ async def test_cloud_sources(watch):
     ]
 
 
-async def test_no_usb_requests_while_disarmed(watch, home):
-    watch.request.reset_mock()
+async def test_disarming_keeps_the_last_events(entry, watch, home):
+    """Coming home: recorded while armed, listed after disarming."""
     home["networks"][0]["armed"] = False
-    await watch.poll()
+    watch.usb.append({"id": 2, "camera_name": "FrontDesk", "created_at": ago(60)})
+    assert await watch.poll() == [("1_owls_5", "motion", "usb")]
+    # Once that window has passed, a disarmed system is left alone.
+    watch.request.reset_mock()
+    with patch("custom_components.blink_security.poll.MAX_AGE", -1):
+        await watch.poll()
     watch.request.assert_not_called()
-    home["networks"][0]["armed"] = True
-    await watch.poll()
-    watch.request.assert_called_once()
 
 
 @pytest.fixture
@@ -94,10 +100,12 @@ def feed(entry, watch):
     return feed
 
 
-def alert(feed, seconds, message):
-    with patch("custom_components.blink_security.push.time.time") as clock:
-        clock.return_value = datetime.now(UTC).timestamp() - seconds
-        feed.receive({"event_type": "pir", "camera": 5, "network": 1}, message)
+def alert(feed, seconds, message, kind="pir", camera=5):
+    """An alert Blink sent `seconds` ago, whenever it reaches us."""
+    category = "media" if kind == "button_press" else "motion"
+    payload = {"category": category, "event_type": kind, "camera": camera}
+    sent = datetime.now(UTC).timestamp() - seconds
+    feed.receive({**payload, "network": 1}, message, sent)
 
 
 async def test_silent_push_connection_keeps_polling(watch, feed):
@@ -144,3 +152,53 @@ async def test_register_again_after_google_ends_connection(entry, watch, feed):
         feed.retry_after = 0
         await watch.poll()
         assert start.await_count == 2
+
+
+async def test_late_alert_does_not_repeat_a_recording(hass, watch, feed):
+    watch.usb.append({"id": 2, "camera_name": "FrontDesk", "created_at": ago(100)})
+    assert await watch.poll() == [("1_owls_5", "motion", "usb")]
+    seen = []
+    hass.bus.async_listen("blink_security_event", callback(lambda e: seen.append(e)))
+    alert(feed, 98, "late")
+    await hass.async_block_till_done()
+    assert seen == []
+
+
+async def test_ring_is_not_hidden_by_usb_motion(hass, watch, feed):
+    watch.usb.append({"id": 2, "camera_name": "Door", "created_at": ago(30)})
+    assert await watch.poll() == [("1_doorbells_6", "motion", "usb")]
+    seen = []
+    hass.bus.async_listen(
+        "blink_security_event", callback(lambda e: seen.append(e.data["event_type"]))
+    )
+    alert(feed, 28, "ring", "button_press", 6)
+    await hass.async_block_till_done()
+    assert seen == ["ring"]
+
+
+async def test_two_recordings_close_together_are_both_reported(watch):
+    for clip, age in ((2, 40), (3, 24)):
+        watch.usb.append(
+            {"id": clip, "camera_name": "FrontDesk", "created_at": ago(age)}
+        )
+    assert await watch.poll() == [("1_owls_5", "motion", "usb")] * 2
+
+
+async def test_busy_hub_does_not_hide_another(entry, watch, home):
+    home["sync_modules"].insert(
+        0, {"id": 1, "network_id": 1, "local_storage_status": "active"}
+    )
+    watch.request.side_effect = lambda blink, net, hub: {"id": 4} if hub == 2 else None
+    watch.usb.append({"id": 2, "camera_name": "FrontDesk", "created_at": ago(20)})
+    assert await watch.poll() == [("1_owls_5", "motion", "usb")]
+
+
+async def test_register_again_after_silent_connection_failure(watch, feed):
+    feed.receiver.do_listen = True
+    finished = asyncio.ensure_future(asyncio.sleep(0))
+    await finished
+    feed.receiver.tasks = [finished]
+    with patch.object(feed, "start") as start:
+        await watch.poll()
+        start.assert_awaited_once()
+    feed.receiver = None

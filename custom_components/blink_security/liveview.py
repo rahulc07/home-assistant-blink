@@ -7,7 +7,8 @@ import json
 import ssl
 import struct
 from collections.abc import AsyncGenerator
-from functools import lru_cache
+from contextlib import suppress
+from functools import lru_cache, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -121,6 +122,29 @@ class LiveSession(BlinkLiveStream):
         return kind, await reader.readexactly(size)
 
 
+_CLEANUPS: set[asyncio.Task] = set()
+
+
+def _abandoned(blink, device, request: asyncio.Task):
+    """Release a session that Blink created after the viewer had left."""
+    if request.cancelled() or request.exception():
+        return
+    response = request.result()
+    if not isinstance(response, dict) or not response.get("command_id"):
+        return
+
+    async def done():
+        with suppress(Exception):
+            async with asyncio.timeout(5):
+                await api.request_command_done(
+                    blink, device.network, response["command_id"]
+                )
+
+    task = asyncio.get_running_loop().create_task(done())
+    _CLEANUPS.add(task)
+    task.add_done_callback(_CLEANUPS.discard)
+
+
 async def open_session(blink, device: Device, serial: str | None) -> LiveSession:
     """Create, but do not wait for completion of, a long-running live command."""
     if not serial:
@@ -130,12 +154,14 @@ async def open_session(blink, device: Device, serial: str | None) -> LiveSession
         f"{blink.urls.base_url}/api/v{version}/accounts/{blink.account_id}"
         f"/networks/{device.network}/{device.group}/{device.id}/liveview"
     )
-    async with asyncio.timeout(15):
-        response = await api.http_post(
-            blink,
-            url,
-            data=json.dumps({"intent": "liveview", "motion_event_start_time": None}),
-        )
+    body = json.dumps({"intent": "liveview", "motion_event_start_time": None})
+    request = asyncio.ensure_future(api.http_post(blink, url, data=body))
+    try:
+        async with asyncio.timeout(15):
+            response = await asyncio.shield(request)
+    except (asyncio.CancelledError, TimeoutError):
+        request.add_done_callback(partial(_abandoned, blink, device))
+        raise
     if not isinstance(response, dict) or not response.get("server"):
         raise LiveViewError("Blink did not provide a stream")
     # Only the fields blinkpy needs for authentication and command lifecycle.

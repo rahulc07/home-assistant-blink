@@ -82,3 +82,40 @@ async def test_not_confirmed(hass, camera):
             blocking=True,
         )
     assert hass.states.get("select.door_night_vision").state == "auto"
+
+
+async def test_failed_read_keeps_settings_and_is_retried(hass, camera, entry):
+    door, _ = camera
+    coordinator = entry.runtime_data
+    for device, (_, details) in list(coordinator._details.items()):
+        coordinator._details[device] = (None, details)
+    with patch("blinkpy.api.request_doorbell_config", return_value=None):
+        await coordinator.async_refresh()
+    assert hass.states.get("number.door_motion_sensitivity").state == "4"
+    door["motion_sensitivity"] = 8
+    await coordinator.async_refresh()
+    assert hass.states.get("number.door_motion_sensitivity").state == "8"
+
+
+async def test_night_vision_uses_the_field_blink_acts_on(hass, camera, entry):
+    _, desk = camera
+    desk.update(illuminator_enable="auto", illuminator_enable_v2="auto")
+    coordinator = entry.runtime_data
+    for device, (_, details) in list(coordinator._details.items()):
+        coordinator._details[device] = (None, details)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()  # The setting appears once reported.
+
+    async def write(blink, url, *, json, data):
+        desk["illuminator_enable_v2"] = "off"
+        return AsyncMock(status=204)
+
+    with patch("blinkpy.api.http_post", side_effect=write) as post:
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": "select.desk_night_vision", "option": "off"},
+            blocking=True,
+        )
+    assert json.loads(post.call_args.kwargs["data"]) == {"illuminator_enable": "off"}
+    assert hass.states.get("select.desk_night_vision").state == "off"

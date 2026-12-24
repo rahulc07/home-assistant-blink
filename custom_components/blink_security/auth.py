@@ -7,9 +7,12 @@ reuses blinkpy for the sign-in page, password and verification code.
 
 import asyncio
 import hmac
+import logging
+import re
 import secrets
 from urllib.parse import parse_qs, urlsplit
 
+import aiohttp
 from blinkpy import api
 from blinkpy.auth import Auth, BlinkTwoFARequiredError, UnauthorizedError
 from blinkpy.helpers import constants
@@ -17,6 +20,24 @@ from blinkpy.helpers.pkce import generate_pkce_pair
 
 ANDROID = "android"
 CALLBACK = "https://applinks.blink.com/signin/callback"
+
+
+class _Redact(logging.Filter):
+    """Keep account and device IDs in blinkpy's messages out of HA's log."""
+
+    BODIES = ("Got text for JSON", "Malformed login", "homescreen =")
+
+    def filter(self, record):
+        text = record.getMessage()
+        if text.startswith(self.BODIES):
+            text = f"{text[:18]}... <hidden>"
+        text = re.sub(r"(https?://[^\s?]+)\?\S*", r"\1", text)
+        record.msg, record.args = re.sub(r"/[0-9]{2,}\b", "/<id>", text), ()
+        return True
+
+
+for _name in ("blinkpy.auth", "blinkpy.api", "blinkpy.blinkpy"):
+    logging.getLogger(_name).addFilter(_Redact())
 
 
 class AndroidAuth(Auth):
@@ -47,11 +68,11 @@ class AndroidAuth(Auth):
                 "dark_mode": "false",
             },
         ) as response:
-            if response.status != 200:
-                return False
+            # An outage or rate limit is not a wrong password.
+            response.raise_for_status()
         csrf = await api.oauth_get_signin_page(self)
         if not csrf:
-            return False
+            raise aiohttp.ClientError("Blink sign-in page unavailable")
         self._flow = (csrf, verifier, state)
         result = await api.oauth_signin(
             self, self.data.get("username"), self.data.get("password"), csrf
@@ -96,8 +117,7 @@ class AndroidAuth(Auth):
                 "client_id": ANDROID,
             },
         ) as response:
-            if response.status != 200:
-                return False
+            response.raise_for_status()
             tokens = await response.json(content_type=None)
         if not isinstance(tokens, dict) or not tokens.get("access_token"):
             return False
@@ -126,16 +146,22 @@ async def _refresh_android(auth):
 class SessionAuth(Auth):
     """Use blinkpy's OAuth v2 refresh, never a fallback password login."""
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._lock = asyncio.Lock()
+    _refresh: asyncio.Task | None = None
 
     async def refresh_tokens(self, refresh=False):
-        # Auth.query calls this before every request near expiry. A poll and
-        # a button press must not rotate the same refresh token concurrently.
-        async with self._lock:
-            if not self.need_refresh():
-                return True
+        # Auth.query calls this before every request near expiry. All callers
+        # share one refresh, which finishes and saves even if a caller times
+        # out: a rotated refresh token that is lost means signing in again.
+        if not self.need_refresh():
+            return True
+        if self._refresh is None or self._refresh.done():
+            self._refresh = asyncio.create_task(self._rotate())
+            self._refresh.add_done_callback(lambda t: t.cancelled() or t.exception())
+        await asyncio.shield(self._refresh)
+        return True
+
+    async def _rotate(self):
+        async with asyncio.timeout(30):
             # A refresh token only works for the app that signed in.
             if self.data.get("oauth_client") == ANDROID:
                 tokens = await _refresh_android(self)
@@ -143,8 +169,9 @@ class SessionAuth(Auth):
                 tokens = await api.oauth_refresh_token(
                     self, self.refresh_token, self.hardware_id
                 )
-            if not tokens or not tokens.get("access_token"):
-                raise UnauthorizedError
-            self.login_response = {"refresh_token": self.refresh_token, **tokens}
-            self.extract_login_info()
-            return True
+        if not tokens or not tokens.get("access_token"):
+            raise UnauthorizedError
+        self.login_response = {"refresh_token": self.refresh_token, **tokens}
+        self.extract_login_info()
+        if self.callback:
+            self.callback()

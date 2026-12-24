@@ -1,13 +1,25 @@
-# Blink Security — first hardware check (experimental)
+# Hardware checklist
 
-Test on Home Assistant 2026.10 or later with a backup. Avoid running the built-in Blink integration alongside this one: it may pin a different blinkpy version. Do not remove your existing setup just to test. A separate HA instance is preferable.
+Report the camera model, the feature, pass or fail, and any error with personal details removed. Stop after repeated sign-in or rate-limit errors.
 
-1. Extract the test ZIP into your HA configuration directory so `custom_components/blink_security/manifest.json` exists. Restart HA. Ensure `stream` and `media_source` are loaded (normally via `default_config`). Add **Blink Security** in Devices & services and complete Blink verification. Never share passwords, PINs, diagnostics, stream URLs or recordings.
-2. Check both cameras and the Sync Module appear. Check Wi-Fi and storage status. Request a new snapshot once per camera. Close the Blink app before opening Live on each camera in turn. Note start delay, video, sound if present, and whether viewing stops after closing. Avoid dashboard stream preload, especially for battery devices. Only encrypted IMMI streams are supported; no certificate bypass.
-3. Media → Blink Security → Cloud or USB. Browsing requests metadata only; playing a USB video asks the Sync Module to upload that clip through Blink's servers. Try Latest and an older clip, seek and use the player's Save video option if available. Only the latest USB manifest and up to three cloud pages over 60 days are listed. Reopen a folder if the list expires. One clip up to 32 MiB is buffered in memory for 60 seconds. No deletion or automatic downloads.
-4. Only in a safe window, note original settings before changing anything. Try one step of motion sensitivity, night vision and record audio, check the app and restore each original value. Do not enable recording without consent. Similarly test motion detection and system arming only if safe and restore immediately. Never rely on this experimental integration for security.
-5. Optional push: Configure → enter the Blink Android Firebase app API key (not your Blink password or personal Firebase project). This registers a Google push identity and links it to the HA Blink client. Skip if unavailable. Listen for `blink_security_event` in Developer Tools. With Blink notifications enabled try one press and motion at each camera; check the `ring` and `motion` events, device attribution, delay and duplicates. Blank the option to stop listening. This doesn't revoke the remote registration. Without push, new recordings are checked about every 90 seconds instead.
+Done:
 
-Report only camera model, feature, pass/fail, approximate delay and sanitized error type. Stop after a rate limit or repeated authentication error. Do not share private metadata.
+- [x] Mini: sign-in, live view with sound on Home Assistant OS
+- [x] Mini: motion recorded to USB is listed and matched to the camera
+- [x] Mini: zones read, and written back unchanged
 
-Not implemented in this build: camera privacy mode. Motion zones are editable but a changed write is untested (see README). Disabling recording or motion isn't a privacy shutter.
+Remaining, safe at any time:
+
+- [ ] Leave live view open for 6 minutes. Note when it stops and whether it resumes by itself
+- [ ] Media → Blink Security → USB: play a clip and seek in it
+- [ ] Refresh snapshot
+- [ ] Privacy mode: the picture and live view disappear in Home Assistant and come back
+
+Remaining, change something (note the original value and restore it):
+
+- [ ] Night vision, motion sensitivity, record audio: compare with the Blink app
+- [ ] Motion zones: switch off one corner, save, and compare the position with the Blink app
+- [ ] Arm and disarm, only when it is safe
+- [ ] Push-to-talk, with someone at the camera expecting it
+- [ ] Alerts: Reconfigure, enter the key, turn on motion detection and walk past. The event's `source` should be `push`
+- [ ] Doorbell, once online: live view, talk, a press (`ring`) and motion

@@ -1,15 +1,28 @@
 {
   "domain": "blink_security",
   "name": "Blink Security",
+  "after_dependencies": [
+    "media_source",
+    "go2rtc"
+  ],
   "codeowners": [],
   "config_flow": true,
-  "dependencies": ["http", "stream", "websocket_api"],
-  "after_dependencies": ["media_source", "go2rtc"],
+  "dependencies": [
+    "http",
+    "stream",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/rahulc07/home-assistant-blink",
   "integration_type": "hub",
-  "iot_class": "cloud_push",
+  "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/rahulc07/home-assistant-blink/issues",
-  "loggers": ["blinkpy", "blink_security"],
-  "requirements": ["blinkpy==0.26.0", "firebase-messaging==0.4.5"],
-  "version": "0.1.1"
+  "loggers": [
+    "blinkpy",
+    "blink_security"
+  ],
+  "requirements": [
+    "blinkpy==0.26.0",
+    "firebase-messaging==0.4.5"
+  ],
+  "version": "0.2.0"
 }

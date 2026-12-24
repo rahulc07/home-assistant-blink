@@ -1,6 +1,7 @@
 """Blink thumbnails. Never start a live view for a dashboard still."""
 
 import asyncio
+from functools import partial
 
 import aiohttp
 from blinkpy import api
@@ -11,14 +12,19 @@ from homeassistant.exceptions import HomeAssistantError
 from yarl import URL
 
 from .devices import devices
-from .entity import BlinkEntity
+from .entity import BlinkEntity, add_when_reported
 from .liveview import LiveViewError, open_session
 from .relay import CameraRelay
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(BlinkCamera(coordinator, d) for d in devices(coordinator.data))
+
+    def candidates():
+        for device in devices(coordinator.data):
+            yield device, partial(BlinkCamera, coordinator, device)
+
+    add_when_reported(entry, async_add_entities, candidates)
 
 
 class BlinkCamera(BlinkEntity, Camera):
@@ -34,7 +40,7 @@ class BlinkCamera(BlinkEntity, Camera):
 
     async def _open_session(self):
         # HA caches the loopback URL, so guard the actual connection too.
-        if not self.available:
+        if not self.available or self.private:
             raise LiveViewError("Camera unavailable")
         return await open_session(
             self.coordinator.blink, self.device, self.row.get("serial")
@@ -43,6 +49,7 @@ class BlinkCamera(BlinkEntity, Camera):
     async def stream_source(self) -> str | None:
         if (
             not self.available
+            or self.private
             or not self.supported_features & CameraEntityFeature.STREAM
         ):
             return None
@@ -54,6 +61,10 @@ class BlinkCamera(BlinkEntity, Camera):
 
     def _read_state(self):
         self._attr_motion_detection_enabled = self.motion_enabled is True
+        # Home Assistant refuses pictures and streams from a camera that is off.
+        self._attr_is_on = not self.private
+        if self.private:
+            self._relay.drop()
 
     async def async_enable_motion_detection(self):
         await self.async_motion(True)
@@ -86,6 +97,8 @@ class BlinkCamera(BlinkEntity, Camera):
         return str(target)
 
     async def async_camera_image(self, width=None, height=None):
+        if self.private:
+            return None
         async with self._image_lock:
             url = self._thumbnail_url()
             if not url:

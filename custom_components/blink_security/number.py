@@ -1,18 +1,23 @@
 """Camera motion sensitivity."""
 
+from functools import partial
+
 from homeassistant.components.number import NumberEntity
 from homeassistant.exceptions import ServiceValidationError
 
+from .entity import add_when_reported
 from .settings import Setting, configurable
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(
-        Sensitivity(coordinator, d)
-        for d in configurable(coordinator, Sensitivity.field)
-        if d.lookup(coordinator.data)[Sensitivity.field] in range(1, 10)
-    )
+
+    def candidates():
+        for device in configurable(coordinator, Sensitivity.field):
+            if device.lookup(coordinator.data)[Sensitivity.field] in range(1, 10):
+                yield device, partial(Sensitivity, coordinator, device)
+
+    add_when_reported(entry, async_add_entities, candidates)
 
 
 class Sensitivity(Setting, NumberEntity):

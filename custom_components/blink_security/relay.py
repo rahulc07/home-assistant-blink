@@ -116,6 +116,15 @@ class CameraRelay:
             self._stopping = True
             self._task.cancel()
 
+    def drop(self):
+        """Disconnect every viewer and release the camera now."""
+        for queue in self._queues:
+            self._end(queue)
+        self._queues.clear()
+        if self._task and not self._task.done() and not self._stopping:
+            self._stopping = True
+            self._task.cancel()
+
     @staticmethod
     def _end(queue):
         if queue.full():
@@ -179,7 +188,9 @@ class CameraRelay:
             if self._idle:
                 self._idle.cancel()
             if self._task:
-                self._task.cancel()
+                # Do not interrupt a session that is already being released.
+                if not self._stopping:
+                    self._task.cancel()
                 await asyncio.gather(self._task, return_exceptions=True)
             if self._runner:
                 await self._runner.cleanup()

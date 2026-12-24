@@ -49,14 +49,19 @@ async def _update(blink, device, field, value):
 class Setting(BlinkEntity):
     _attr_entity_category = EntityCategory.CONFIG
     field: str
+    write_field: str | None = None
 
     def __init__(self, coordinator, device):
         super().__init__(coordinator, device, self.field)
 
     async def change(self, value):
         coordinator = self.coordinator
-        coordinator._details.pop(self.device, None)
-        await coordinator.command(_update, self.device, self.field, value)
+        # Expire the values so they are read again, but keep them if that fails.
+        known = coordinator._details.get(self.device, (None, {}))[1]
+        coordinator._details[self.device] = (None, known)
+        await coordinator.command(
+            _update, self.device, self.write_field or self.field, value
+        )
         actual = coordinator._details.get(self.device, (None, {}))[1].get(self.field)
         if actual != value:
             raise HomeAssistantError(
