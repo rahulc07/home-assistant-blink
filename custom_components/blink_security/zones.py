@@ -24,9 +24,9 @@ def _url(blink, device):
 def parse(document):
     """Return (columns, rows, mask), or fail on any layout we do not know."""
     if isinstance(document, dict):
-        sizes = [document.get(key) for key in GRID]
+        sizes = [v for key in GRID if isinstance(v := document.get(key), int)]
         mask = document.get("zone_mask")
-        if all(type(size) is int and 0 < size <= 32 for size in sizes):
+        if len(sizes) == 4 and all(0 < size <= 32 for size in sizes):
             columns, rows = sizes[0] * sizes[1], sizes[2] * sizes[3]
             if (
                 isinstance(mask, list)
