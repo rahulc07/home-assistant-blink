@@ -27,16 +27,17 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
     from .media_source import ClipView
     from .talk import handle_talk
+    from .zones import handle_zones
 
     websocket_api.async_register_command(hass, handle_talk)
+    websocket_api.async_register_command(hass, handle_zones)
     hass.http.register_view(ClipView())
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(
-                "/blink_security/blink-talk.js",
-                str(Path(__file__).with_name("blink-talk.js")),
-                False,
+                f"/blink_security/{name}", str(Path(__file__).with_name(name)), False
             )
+            for name in ("blink-talk.js", "blink-zones.js")
         ]
     )
     return True

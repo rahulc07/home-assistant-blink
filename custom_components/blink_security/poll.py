@@ -1,4 +1,4 @@
-"""Derive events from new recordings when push is not connected.
+"""Derive events from new recordings until push proves it works.
 
 Slower than push: an event appears after the clip is saved and the next poll.
 """
@@ -49,7 +49,7 @@ class ClipWatcher:
         # Follows the homescreen poll; never overlaps or runs while push works.
         if (
             not self.coordinator.last_update_success
-            or self.coordinator.activity.connected
+            or self.coordinator.activity.delivering
             or (self.task and not self.task.done())
         ):
             return
@@ -130,4 +130,7 @@ class ClipWatcher:
         if date.timestamp() < max(self.started, time.time() - MAX_AGE):
             return
         self.seen.append(key)
+        pushed = self.coordinator.activity.last_push.get(camera, 0)
+        if abs(pushed - date.timestamp()) < 60:
+            return  # The same activity already arrived as an alert.
         self.coordinator.activity.emit(camera, kind, source)

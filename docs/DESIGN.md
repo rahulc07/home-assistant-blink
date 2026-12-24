@@ -83,11 +83,15 @@ Key decisions:
 
 `custom_components/blink_security/blink-immis.pem` is Amazon/Blink public certificate data, not a private key. Source: [centauri/blink-camera-relay certificate and provenance](https://github.com/centauri/blink-camera-relay/tree/main/bridge/certificates). That project reports verifying the signed Android APK and matching its embedded public certificate. We checked the DER SHA-256 `b1bfa71ba445f0de14172a1382db19e8848f93b850eb78bd13fdabc1be7e2481` against the published fingerprint and successfully tested a Mini. Valid through 2039-01-17. Only authenticated API-provided numeric IMMIS endpoints use this dedicated context, with required TLS verification, the Blink `*.immedia-semi.com` identity and an exact leaf pin checked before sending the header. DNS endpoints use normal public trust. Never install this certificate globally. Review provenance and update tests before any pin rotation.
 
-## Motion and privacy zones (read verified on a Mini, writes not tested)
+## Motion and privacy zones (read and unchanged write verified on a Mini)
 
 `GET /api/v2/accounts/{account}/networks/{network}/owls/{id}/zones` returned HTTP 200 on a Mini reporting `zone_version: v2`. Endpoint and field names came from centauri/blink-camera-relay (MIT), which only reads it.
 
 - Grid: `basic_zone_columns`/`basic_zone_rows` 8×8, each split `sub_zone_columns`/`sub_zone_rows` 2×2, so `zone_mask` holds 256 integers (16×16). Every cell was `1` on a camera with no zones configured, so `1` probably means "detect motion here". Row order is assumed, not confirmed.
 - `privacy_zones`: list of rectangles (`x`, `y`, `w`, `h` per the relay project); empty on this camera, so units are unconfirmed.
 - The older `motion_regions` field was `0` on the same camera and must not be used for v2 zones.
-- The write method and body are unknown. Confirm with an identical-value write, approved by the owner, before exposing an editor.
+- `POST` to the same URL with the whole document returned HTTP 200 and a `command`; an identical-value write left the zones unchanged. A changed mask is still untested.
+
+## Push finding (Mini, Dec 2026)
+
+Registration and `clients/{id}/update` both succeeded and the FCM connection stayed up, but two motion recordings produced no alert. blinkpy authorizes with the `ios` OAuth client; ha-blink-live-events, where push works, uses a separate `android` sign-in. Likely but unproven cause. The homescreen `Client-Id` header can hold the hardware UUID; the numeric ID is in `/api/v2/users/info`.

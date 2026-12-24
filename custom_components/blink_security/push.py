@@ -150,6 +150,8 @@ class ActivityFeed:
         self.signal = f"{DOMAIN}_{entry.entry_id}_activity"
         self.seen = deque(maxlen=256)
         self.receiver = None
+        self.delivered = False
+        self.last_push = {}
 
     @callback
     def receive(self, payload, message_id, context=None):
@@ -187,6 +189,8 @@ class ActivityFeed:
             if key in self.seen:
                 return
             self.seen.append(key)
+        self.delivered = True
+        self.last_push[camera] = time.time()
         self.emit(camera, kind, "push")
 
     @callback
@@ -204,8 +208,15 @@ class ActivityFeed:
         )
 
     @property
-    def connected(self):
-        return self.receiver is not None and self.receiver.is_started()
+    def delivering(self):
+        """True once Blink has really sent an alert over this connection.
+
+        Google can accept the connection while Blink never uses the token, so
+        being connected is not enough to stop checking for recordings.
+        """
+        return (
+            self.delivered and self.receiver is not None and self.receiver.is_started()
+        )
 
     async def start(self):
         key = self.entry.options.get("firebase_api_key")

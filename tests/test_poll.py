@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -75,14 +75,30 @@ async def test_cloud_sources(watch):
     ]
 
 
-async def test_no_usb_requests_when_disarmed_or_push_connected(entry, watch, home):
+async def test_no_usb_requests_when_disarmed_or_push_delivering(entry, watch, home):
     watch.request.reset_mock()
     home["networks"][0]["armed"] = False
     await watch.poll()
     watch.request.assert_not_called()
     home["networks"][0]["armed"] = True
-    with patch("custom_components.blink_security.push.ActivityFeed.connected", True):
+    with patch("custom_components.blink_security.push.ActivityFeed.delivering", True):
         await watch.poll()
         watch.request.assert_not_called()
     await watch.poll()
     watch.request.assert_called_once()
+
+
+async def test_silent_push_connection_keeps_polling(entry, watch):
+    feed = entry.runtime_data.activity
+    feed.receiver = Mock(is_started=Mock(return_value=True), stop=AsyncMock())
+    feed.receiver.tasks = []
+    watch.usb.append({"id": 2, "camera_name": "FrontDesk", "created_at": ago(20)})
+    assert await watch.poll() == [("1_owls_5", "motion", "usb")]
+    # A real alert proves delivery, and its recording is not reported twice.
+    with patch("custom_components.blink_security.push.time.time") as clock:
+        clock.return_value = datetime.now(UTC).timestamp()
+        feed.receive({"event_type": "pir", "camera": 5, "network": 1}, "alert")
+    assert feed.delivering
+    feed.receiver.is_started.return_value = False  # Connection lost again.
+    watch.usb.append({"id": 3, "camera_name": "FrontDesk", "created_at": ago(5)})
+    assert await watch.poll() == []
