@@ -1,9 +1,14 @@
 """One authenticated Blink IMMI session, independent of the number of viewers."""
 
 import asyncio
+import hashlib
+import ipaddress
 import json
+import ssl
 import struct
 from collections.abc import AsyncGenerator
+from functools import lru_cache
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -19,6 +24,19 @@ _MAX_PACKET = 1024 * 1024
 
 class LiveViewError(Exception):
     """The camera did not supply usable live media."""
+
+
+# Blink uses a private identity for numeric media relays. See docs/DESIGN.md.
+_RELAY_PIN = "b1bfa71ba445f0de14172a1382db19e8848f93b850eb78bd13fdabc1be7e2481"
+
+
+@lru_cache(maxsize=1)
+def _relay_context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(
+        cafile=str(Path(__file__).with_name("blink-immis.pem"))
+    )
+    return context
 
 
 class LiveSession(BlinkLiveStream):
@@ -70,12 +88,26 @@ class LiveSession(BlinkLiveStream):
         ):
             raise LiveViewError("Invalid or unsupported Blink stream endpoint")
         header = self.get_auth_header()
+        host = self.target.hostname
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            context, identity = client_context(), host
+        else:
+            context = await asyncio.to_thread(_relay_context)
+            identity = "*.immedia-semi.com"
         self.target_reader, self.target_writer = await asyncio.open_connection(
-            self.target.hostname,
+            host,
             443,
-            ssl=client_context(),
-            server_hostname=self.target.hostname,
+            ssl=context,
+            server_hostname=identity,
         )
+        if identity != host:
+            tls = self.target_writer.get_extra_info("ssl_object")
+            peer = tls.getpeercert(binary_form=True) if tls else None
+            if not peer or hashlib.sha256(peer).hexdigest() != _RELAY_PIN:
+                self.target_writer.close()
+                raise LiveViewError("Unexpected Blink relay certificate")
         self.target_writer.write(header)
         await self.target_writer.drain()
 

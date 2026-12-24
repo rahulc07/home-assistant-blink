@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import aiohttp
 import av
 import pytest
+from av.container import InputContainer
 
 from custom_components.blink_security.devices import Device
 from custom_components.blink_security.liveview import LiveViewError, media, open_session
@@ -183,7 +184,7 @@ def make_ts():
 
 def decode(url: str):
     with av.open(url, mode="r", timeout=4) as video:
-        assert isinstance(video, av.container.InputContainer)
+        assert isinstance(video, InputContainer)
         frames = video.decode(video=0)
         return [
             (frame.width, frame.height) for frame in (next(frames) for _ in range(20))
@@ -196,4 +197,37 @@ async def test_pyav_reads_loopback(hass, upstream, relay):
     # A live viewer should start decoding before the relay reaches EOF.
     assert await hass.async_add_executor_job(decode, url) == [(64, 48)] * 20
     await relay.close()
+    upstream.done.assert_awaited_once()
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_numeric_relay_pin_before_auth(hass, upstream, valid):
+    from pathlib import Path
+
+    cert = (
+        Path(__file__).parents[1] / "custom_components/blink_security/blink-immis.pem"
+    )
+    der = ssl.PEM_cert_to_DER_cert(cert.read_text())
+    upstream.post.return_value["server"] = SESSION["server"].replace(
+        "relay.example", "192.0.2.1"
+    )
+    upstream.writer.get_extra_info.return_value.getpeercert.return_value = (
+        der if valid else b"wrong"
+    )
+    stream = await open_session(BLINK, Device("owls", 7, 2), "test-serial")
+    ts = b"G" + bytes(187)
+    upstream.reader.feed_data(packet(0, ts))
+    chunks = media(stream)
+    if valid:
+        assert await anext(chunks) == ts
+        await chunks.aclose()
+    else:
+        with pytest.raises(LiveViewError, match="certificate"):
+            await anext(chunks)
+        upstream.writer.write.assert_not_called()
+    kwargs = upstream.tls.call_args.kwargs
+    assert kwargs["server_hostname"] == "*.immedia-semi.com"
+    assert kwargs["ssl"].verify_mode == ssl.CERT_REQUIRED
+    assert kwargs["ssl"].check_hostname
+    assert kwargs["ssl"].get_ca_certs(binary_form=True) == [der]
     upstream.done.assert_awaited_once()

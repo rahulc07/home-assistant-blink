@@ -1,6 +1,6 @@
 # Blink Security for Home Assistant
 
-Experimental custom integration for Blink Video Doorbell, Mini (Owl) and Sync Module 2. Uses Blink's cloud via blinkpy, not a direct LAN connection. **Live view is not yet working on the tested cameras.** Keep the Blink app available and do not rely on this preview for security alerts.
+Experimental custom integration for Blink Video Doorbell, Mini (Owl) and Sync Module 2. Uses Blink's cloud via blinkpy, not a direct LAN connection. **Mini video verified directly; HA playback and Doorbell video still need testing.** Keep the Blink app available and do not rely on this preview for security alerts.
 
 ## Install
 
@@ -17,7 +17,7 @@ Restart Home Assistant. Under **Settings → Devices & services → Add integrat
 - **Settings:** Sensitivity, night vision and audio recording appear only for recognized settings. Writes must be confirmed by a fresh read. Test changes only when safe and restore original settings. Both models report zone capabilities, but the mask layout and privacy controls are not verified. No zone editor or privacy shutter is provided.
 - **Clips:** Media → Blink Security → Cloud or USB. Playback of USB recordings requests an upload through Blink; this is not local-only. See [hardware checks](docs/HARDWARE.md) for history limits and playback tests.
 - **Events:** Opt in via integration options using a compatible Blink Android Firebase API key. No key is bundled. Without registration there are no push events or polling fallback. Listen for `blink_security_event` in Developer Tools; filter `event_type` (`motion` or `ring`) and `camera_key` in automations. Push delivery has not been validated on hardware.
-- **Live view:** The loopback relay passed synthetic video tests, but Mini returned a self-signed certificate (TLS error 18) and Doorbell returned HTTP 400, Blink code 2429, without a stream URL. The meaning of that code is unconfirmed. Certificate verification remains enabled. Two-way talk is not implemented.
+- **Live view:** The Mini delivered decodable H.264 video with AAC tracks via a dedicated, pinned Blink relay certificate. Keep `blink-immis.pem` alongside the Python files. The Doorbell was offline during testing. Certificate verification remains enabled. Two-way talk is not implemented.
 
 ## Development
 

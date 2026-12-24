@@ -78,3 +78,7 @@ Key decisions:
 2. Session A: login/2FA, entities, arm/disarm, motion toggle, snapshots.
 3. Session B: live view on Doorbell and Mini (HLS + WebRTC), concurrent viewers, renew past 300 s.
 4. Session C: doorbell press + motion pushes; clip browser; talk (TTS service + card) on Mini and Doorbell.
+
+## Numeric IMMIS relay trust
+
+`custom_components/blink_security/blink-immis.pem` is Amazon/Blink public certificate data, not a private key. Source: [centauri/blink-camera-relay certificate and provenance](https://github.com/centauri/blink-camera-relay/tree/main/bridge/certificates). That project reports verifying the signed Android APK and matching its embedded public certificate. We checked the DER SHA-256 `b1bfa71ba445f0de14172a1382db19e8848f93b850eb78bd13fdabc1be7e2481` against the published fingerprint and successfully tested a Mini. Valid through 2039-01-17. Only authenticated API-provided numeric IMMIS endpoints use this dedicated context, with required TLS verification, the Blink `*.immedia-semi.com` identity and an exact leaf pin checked before sending the header. DNS endpoints use normal public trust. Never install this certificate globally. Review provenance and update tests before any pin rotation.
