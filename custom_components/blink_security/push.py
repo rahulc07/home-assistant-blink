@@ -8,6 +8,7 @@ import secrets
 import time
 from collections import deque
 
+from blinkpy import api
 from firebase_messaging.fcmpushclient import FcmPushClient
 from firebase_messaging.fcmregister import FcmRegisterConfig
 from firebase_messaging.proto.android_checkin_pb2 import AndroidCheckinProto
@@ -104,6 +105,23 @@ async def register(session, key):
     return {"android_id": device, "security_token": secret, "token": token}
 
 
+async def client_id(blink) -> str:
+    """Return the numeric Blink client that owns this session.
+
+    The homescreen Client-Id header can hold the hardware UUID instead.
+    """
+    value = str(blink.auth.client_id)
+    if not value.isdecimal():
+        info = await api.http_get(blink, f"{blink.urls.base_url}/api/v2/users/info")
+        info = info if isinstance(info, dict) else {}
+        if str(info.get("account_id")) != str(blink.account_id):
+            raise ValueError("Missing Blink account details")
+        value = str(info.get("client_id"))
+    if not value.isdecimal():
+        raise ValueError("Missing Blink client ID")
+    return value
+
+
 class Receiver(FcmPushClient):
     """Blink sends plain Android app_data rather than Web Push payloads."""
 
@@ -195,11 +213,9 @@ class ActivityFeed:
             return
         hass = self.coordinator.hass
         auth = self.coordinator.blink.auth
-        client = str(auth.client_id)
         try:
             async with asyncio.timeout(30):
-                if not client.isdecimal():
-                    raise ValueError("Missing Blink client ID")
+                client = await client_id(self.coordinator.blink)
                 state = self.entry.data.get("push")
                 if not state:
                     state = await register(async_get_clientsession(hass), key)

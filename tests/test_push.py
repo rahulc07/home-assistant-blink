@@ -92,3 +92,17 @@ async def test_options_registration(hass, entry, homescreen, caplog, reject):
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert stop.await_count == 2 * int(not reject)
         assert "fake-push" not in caplog.text
+
+
+async def test_client_id_when_header_holds_hardware_uuid():
+    blink = Mock(account_id=123)
+    blink.urls.base_url = "https://rest.example"
+    blink.auth.client_id = "11111111-1111-4111-8111-111111111111"
+    with patch("blinkpy.api.http_get") as get:
+        get.return_value = {"account_id": 123, "client_id": 77}
+        assert await push.client_id(blink) == "77"
+        assert get.call_args.args[1].endswith("/api/v2/users/info")
+        for bad in (None, {"account_id": 9, "client_id": 77}, {"account_id": 123}):
+            get.return_value = bad
+            with pytest.raises(ValueError):
+                await push.client_id(blink)
