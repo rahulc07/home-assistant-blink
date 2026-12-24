@@ -8,12 +8,13 @@ from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import BlinkCoordinator
-from .devices import MODELS, Device
+from .devices import CAMERA_TYPES, MODELS, Device, connectivity
 
 
 class BlinkEntity(BaseCoordinatorEntity[BlinkCoordinator]):
     _attr_has_entity_name = True
     _attr_name = None
+    _requires_connection = True
 
     def __init__(self, coordinator: BlinkCoordinator, device: Device, key: str):
         super().__init__(coordinator)
@@ -43,7 +44,16 @@ class BlinkEntity(BaseCoordinatorEntity[BlinkCoordinator]):
         self._apply_update()
 
     def _apply_update(self):
-        self._attr_available = self.coordinator.last_update_success and bool(self.row)
+        row = self.row
+        self._attr_available = (
+            self.coordinator.last_update_success
+            and bool(row)
+            and not (
+                self._requires_connection
+                and self.device.group in CAMERA_TYPES
+                and connectivity(row) is False
+            )
+        )
         self._read_state()
 
     async def async_update(self) -> None:

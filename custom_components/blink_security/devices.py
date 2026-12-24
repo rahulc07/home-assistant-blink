@@ -3,6 +3,14 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from blinkpy.helpers.constants import ONLINE
+
+
+def connectivity(row: dict) -> bool | None:
+    status = row.get("status")
+    return ONLINE.get(status.lower()) if isinstance(status, str) else None
+
+
 CAMERA_TYPES = {"doorbells": "doorbell", "owls": "mini", "cameras": "default"}
 MODELS = {
     "networks": "Security system",

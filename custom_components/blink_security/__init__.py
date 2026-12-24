@@ -7,6 +7,7 @@ from .coordinator import BlinkCoordinator, BlinkEntry
 
 PLATFORMS = (
     Platform.ALARM_CONTROL_PANEL,
+    Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.CAMERA,
     Platform.EVENT,

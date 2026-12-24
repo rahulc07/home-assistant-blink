@@ -213,3 +213,20 @@ async def test_activity_routing(hass, setup, entry):
         assert state.attributes["event_type"] == kind
         assert "private" not in str(state.attributes)
     assert hass.states.get("event.desk_doorbell") is None
+
+
+async def test_offline_camera_recovers(hass, setup, home):
+    assert hass.states.get("binary_sensor.porch_connectivity").state == "unknown"
+    home["doorbells"][0]["status"] = "offline"
+    home["owls"][0]["status"] = "online"
+    await setup.async_refresh()
+    assert hass.states.get("binary_sensor.porch_connectivity").state == "off"
+    assert hass.states.get("binary_sensor.desk_connectivity").state == "on"
+    assert hass.states.get("camera.porch").state == "unavailable"
+    assert hass.states.get("switch.porch_motion_detection").state == "unavailable"
+    assert hass.states.get("sensor.porch_battery_status").state == "ok"
+    assert hass.states.get("camera.desk").state == "idle"
+    home["doorbells"][0]["status"] = "online"
+    await setup.async_refresh()
+    assert hass.states.get("camera.porch").state == "idle"
+    assert hass.states.get("binary_sensor.porch_connectivity").state == "on"

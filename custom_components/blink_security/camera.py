@@ -12,7 +12,7 @@ from yarl import URL
 
 from .devices import devices
 from .entity import BlinkEntity
-from .liveview import open_session
+from .liveview import LiveViewError, open_session
 from .relay import CameraRelay
 
 
@@ -33,12 +33,18 @@ class BlinkCamera(BlinkEntity, Camera):
             self._attr_supported_features = CameraEntityFeature.STREAM
 
     async def _open_session(self):
+        # HA caches the loopback URL, so guard the actual connection too.
+        if not self.available:
+            raise LiveViewError("Camera unavailable")
         return await open_session(
             self.coordinator.blink, self.device, self.row.get("serial")
         )
 
     async def stream_source(self) -> str | None:
-        if not self.supported_features & CameraEntityFeature.STREAM:
+        if (
+            not self.available
+            or not self.supported_features & CameraEntityFeature.STREAM
+        ):
             return None
         return await self._relay.source()
 

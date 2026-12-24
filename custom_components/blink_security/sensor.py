@@ -43,6 +43,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class BlinkSensor(BlinkEntity, SensorEntity):
+    _requires_connection = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator, device, key):

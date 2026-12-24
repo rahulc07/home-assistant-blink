@@ -112,7 +112,11 @@ def describe(data, prefix=""):
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--mini-only", action="store_true")
     args = parser.parse_args()
+    from custom_components.blink_security.devices import connectivity
+
+    groups = ("owls",) if args.mini_only else ("owls", "doorbells")
     SECRETS.mkdir(mode=0o700, exist_ok=True)
     if PIN.exists():
         print("Remove stale .secrets/pin before starting.")
@@ -149,10 +153,13 @@ async def main():
         blink.setup_urls()
         assert blink.urls is not None
         await blink.get_homescreen()
-        for group in ("sync_modules", "doorbells", "owls"):
+        for group in groups if args.mini_only else ("sync_modules", *groups):
             devices = blink.homescreen.get(group) or []
             print(group, len(devices))
             for device in devices:
+                print(group, "online:", connectivity(device))
+                if connectivity(device) is False:
+                    continue
                 describe(device)
                 if group == "sync_modules":
                     continue
@@ -207,9 +214,9 @@ async def main():
             from custom_components.blink_security.devices import devices as discover
             from custom_components.blink_security.liveview import media, open_session
 
-            for group in ("owls", "doorbells"):
+            for group in groups:
                 camera = next(discover(blink.homescreen, group), None)
-                if not camera:
+                if not camera or connectivity(camera.lookup(blink.homescreen)) is False:
                     continue
                 serial = camera.lookup(blink.homescreen).get("serial")
                 print(group, "serial available:", bool(serial), flush=True)
