@@ -185,6 +185,10 @@ class ActivityFeed:
             },
         )
 
+    @property
+    def connected(self):
+        return self.receiver is not None and self.receiver.is_started()
+
     async def start(self):
         key = self.entry.options.get("firebase_api_key")
         if not key:

@@ -43,7 +43,11 @@ def home():
 
 @pytest.fixture
 def homescreen(home):
-    with patch("blinkpy.api.request_homescreen") as request:
+    with (
+        patch("blinkpy.api.request_homescreen") as request,
+        # Recording checks follow each refresh; keep them out of other tests.
+        patch("blinkpy.api.request_clips", return_value={"media": []}),
+    ):
         request.return_value = AsyncMock(headers={}, status=200)
         request.return_value.json.return_value = home
         yield request

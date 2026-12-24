@@ -101,27 +101,27 @@ class Library:
             self.pages[folder] = (time.monotonic() + 90, clips)
             return clips
 
+    async def usb_rows(self, hub):
+        """Read the Sync Module's clip list. This does not wake cameras."""
+        blink = self.coordinator.blink
+        request = await api.request_local_storage_manifest(blink, hub.network, hub.id)
+        request_id = _id(request["id"])
+        for delay in (0, 2, 4):
+            if delay:
+                await asyncio.sleep(delay)
+            result = await api.get_local_storage_manifest(
+                blink, hub.network, hub.id, request_id
+            )
+            if isinstance(result, dict) and isinstance(result.get("clips"), list):
+                return _id(result["manifest_id"]), result["clips"]
+        raise ValueError("Sync Module busy")
+
     async def _inventory(self, folder):
         blink = self.coordinator.blink
         hub = next(h for key, _, h in self.folders() if key == folder)
         manifest = None
         if hub:
-            request = await api.request_local_storage_manifest(
-                blink, hub.network, hub.id
-            )
-            request_id = _id(request["id"])
-            for delay in (0, 2, 4):
-                if delay:
-                    await asyncio.sleep(delay)
-                result = await api.get_local_storage_manifest(
-                    blink, hub.network, hub.id, request_id
-                )
-                if isinstance(result, dict) and isinstance(result.get("clips"), list):
-                    break
-            else:
-                raise ValueError("Sync Module busy")
-            manifest = _id(result["manifest_id"])
-            rows = result["clips"]
+            manifest, rows = await self.usb_rows(hub)
         else:
             rows = []
             cursor = None

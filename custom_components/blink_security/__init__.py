@@ -6,6 +6,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .coordinator import BlinkCoordinator, BlinkEntry
+from .poll import ClipWatcher
 
 PLATFORMS = (
     Platform.ALARM_CONTROL_PANEL,
@@ -22,7 +23,7 @@ PLATFORMS = (
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     from homeassistant.components import websocket_api
-    from homeassistant.components.http import StaticPathConfig
+    from homeassistant.components.http.server import StaticPathConfig
 
     from .media_source import ClipView
     from .talk import handle_talk
@@ -47,6 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BlinkEntry) -> bool:
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.activity.start()
+    entry.async_on_unload(ClipWatcher(coordinator, entry).start())
     return True
 
 
