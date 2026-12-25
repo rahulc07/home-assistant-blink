@@ -1,12 +1,15 @@
 # Blink Security for Home Assistant
 
+> [!CAUTION]
+> **This project is fully vibecoded.** An AI wrote all of the code, tests and documentation, and no human has reviewed the code. It signs in to your Blink account and can control your cameras, so read it yourself or use it at your own risk.
+
+> [!WARNING]
+> This is experimental and unofficial. It is not made or supported by Blink or Amazon. Keep the Blink app, and do not rely on this for security.
+
 Use your Blink cameras in Home Assistant: live view with sound, push-to-talk, recordings, motion events and camera settings.
 
 [![Add to HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rahulc07&repository=home-assistant-blink&category=integration)
 [![Set up the integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=blink_security)
-
-> [!WARNING]
-> This is experimental and unofficial. It is not made or supported by Blink or Amazon. Keep the Blink app, and do not rely on this for security.
 
 ## Install
 
