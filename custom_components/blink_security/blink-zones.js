@@ -1,5 +1,12 @@
 // Lovelace module, served by the integration at /blink_security/blink-zones.js.
 class BlinkZones extends HTMLElement {
+  static getStubConfig(hass) {
+    return {entity: Object.keys(hass?.states ?? {}).find(id =>
+      id.startsWith('camera.') && hass.entities?.[id]?.platform === 'blink_security') ?? 'camera.'};
+  }
+  static getConfigForm() {
+    return {schema: [{name: 'entity', required: true, selector: {entity: {domain: 'camera', integration: 'blink_security'}}}]};
+  }
   setConfig(config) {
     if (!config.entity?.startsWith('camera.')) throw Error('Specify a Blink camera entity');
     this.entity = config.entity;
@@ -58,4 +65,7 @@ class BlinkZones extends HTMLElement {
     }
   }
 }
-customElements.define('blink-zones', BlinkZones);
+if (!customElements.get('blink-zones')) {
+  customElements.define('blink-zones', BlinkZones);
+  (window.customCards ??= []).push({type: 'blink-zones', name: 'Blink motion zones', description: 'Choose which areas of the picture detect motion'});
+}

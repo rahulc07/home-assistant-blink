@@ -11,6 +11,7 @@ from .coordinator import BlinkCoordinator, BlinkEntry
 from .poll import ClipWatcher
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+CARDS = ("blink-talk.js", "blink-zones.js")
 PLATFORMS = (
     Platform.ALARM_CONTROL_PANEL,
     Platform.BINARY_SENSOR,
@@ -25,7 +26,7 @@ PLATFORMS = (
 
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
-    from homeassistant.components import websocket_api
+    from homeassistant.components import frontend, websocket_api
     from homeassistant.components.http.server import StaticPathConfig
 
     from .media_source import ClipView
@@ -40,9 +41,13 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             StaticPathConfig(
                 f"/blink_security/{name}", str(Path(__file__).with_name(name)), False
             )
-            for name in ("blink-talk.js", "blink-zones.js")
+            for name in CARDS
         ]
     )
+    # Load the dashboard cards everywhere, so nobody has to add resources.
+    if "frontend" in hass.config.components:
+        for name in CARDS:
+            frontend.add_extra_js_url(hass, f"/blink_security/{name}")
     return True
 
 

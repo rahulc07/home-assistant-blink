@@ -100,3 +100,14 @@ async def test_card_is_served(hass_client, relay):
     response = await (await hass_client()).get("/blink_security/blink-talk.js")
     assert response.status == 200
     assert "customElements.define('blink-talk'" in await response.text()
+
+
+async def test_cards_load_without_adding_resources(hass, entry, homescreen):
+    hass.config.components.add("frontend")
+    with patch("homeassistant.components.frontend.add_extra_js_url") as add:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    assert [call.args[1] for call in add.call_args_list] == [
+        "/blink_security/blink-talk.js",
+        "/blink_security/blink-zones.js",
+    ]
+    assert await hass.config_entries.async_unload(entry.entry_id)

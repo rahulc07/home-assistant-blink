@@ -2,8 +2,9 @@
   "domain": "blink_security",
   "name": "Blink Security",
   "after_dependencies": [
-    "media_source",
-    "go2rtc"
+    "frontend",
+    "go2rtc",
+    "media_source"
   ],
   "codeowners": [],
   "config_flow": true,
@@ -24,5 +25,5 @@
     "blinkpy==0.26.0",
     "firebase-messaging==0.4.5"
   ],
-  "version": "0.2.1"
+  "version": "0.3.0"
 }

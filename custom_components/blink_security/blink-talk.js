@@ -1,10 +1,38 @@
 // Lovelace module, served by the integration at /blink_security/blink-talk.js.
+const blinkCamera = hass => Object.keys(hass?.states ?? {}).find(id =>
+  id.startsWith('camera.') && hass.entities?.[id]?.platform === 'blink_security') ?? 'camera.';
+
 class BlinkTalk extends HTMLElement {
+  static getStubConfig(hass) { return {entity: blinkCamera(hass)}; }
+  static getConfigForm() {
+    return {schema: [
+      {name: 'entity', required: true, selector: {entity: {domain: 'camera', integration: 'blink_security'}}},
+      {name: 'video', default: true, selector: {boolean: {}}},
+    ]};
+  }
+  set hass(hass) {
+    this._hass = hass;
+    if (this.video) this.video.hass = hass;
+  }
+  get hass() { return this._hass; }
+  getCardSize() { return this.config?.video === false ? 1 : 5; }
+  async showVideo() {
+    // Home Assistant's own live camera card, so playback works as elsewhere.
+    const config = this.config;
+    const helpers = await window.loadCardHelpers?.();
+    if (!helpers || this.config !== config) return;
+    this.video = helpers.createCardElement({type: 'picture-entity', entity: this.entity, camera_view: 'live', show_state: false});
+    this.video.hass = this._hass;
+    this.querySelector('.video').replaceChildren(this.video);
+  }
   setConfig(config) {
     if (!config.entity?.startsWith('camera.')) throw Error('Specify a Blink camera entity');
     this.stop();
+    this.config = config;
     this.entity = config.entity;
-    this.innerHTML = `<ha-card><button style="padding:1em;width:100%;touch-action:none;user-select:none">Hold to talk</button></ha-card>`;
+    this.video = null;
+    this.innerHTML = `<ha-card><div class="video"></div><button style="padding:1em;width:100%;font:inherit;font-weight:500;cursor:pointer;border:0;color:var(--text-primary-color,#fff);background:var(--primary-color,#03a9f4);touch-action:none;user-select:none;-webkit-user-select:none">Hold to talk</button></ha-card>`;
+    if (config.video !== false) this.showVideo();
     this.button = this.querySelector('button');
     this.button.onpointerdown = e => {
       if (e.button !== 0 || this.press) return;
@@ -24,7 +52,7 @@ class BlinkTalk extends HTMLElement {
     document.addEventListener('visibilitychange', p.end);
     p.timer = setTimeout(p.end, 29000);
     try {
-      if (!navigator.mediaDevices) throw Error('Microphone needs HTTPS');
+      if (!navigator.mediaDevices) throw Error('Open Home Assistant over HTTPS to use the microphone');
       const ctx = p.ctx = new AudioContext({sampleRate: 16000});
       if (ctx.sampleRate !== 16000) throw Error('16 kHz capture unavailable');
       await ctx.resume();
@@ -74,4 +102,8 @@ class BlinkTalk extends HTMLElement {
     this.button.textContent = message;
   }
 }
-customElements.define('blink-talk', BlinkTalk);
+// The file may also have been added by hand as a dashboard resource.
+if (!customElements.get('blink-talk')) {
+  customElements.define('blink-talk', BlinkTalk);
+  (window.customCards ??= []).push({type: 'blink-talk', name: 'Blink live view and talk', description: 'Live video with a hold-to-talk button'});
+}
