@@ -25,5 +25,5 @@
     "blinkpy==0.26.0",
     "firebase-messaging==0.4.5"
   ],
-  "version": "0.3.1"
+  "version": "0.3.2"
 }

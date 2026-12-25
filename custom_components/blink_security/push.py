@@ -9,16 +9,28 @@ import time
 from collections import deque
 
 from blinkpy import api
-from firebase_messaging.fcmpushclient import FcmPushClient
+from firebase_messaging.const import MCS_HOST, MCS_PORT
+from firebase_messaging.fcmpushclient import (
+    FcmPushClient,
+    FcmPushClientConfig,
+    FcmPushClientRunState,
+)
 from firebase_messaging.fcmregister import FcmRegisterConfig
 from firebase_messaging.proto.android_checkin_pb2 import AndroidCheckinProto
 from firebase_messaging.proto.checkin_pb2 import (
     AndroidCheckinRequest,
     AndroidCheckinResponse,
 )
+from firebase_messaging.proto.mcs_pb2 import (
+    Close,
+    DataMessageStanza,
+    HeartbeatPing,
+    LoginResponse,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util.ssl import get_default_context
 
 from .auth import ANDROID
 from .const import DOMAIN
@@ -124,7 +136,104 @@ async def client_id(blink) -> str:
 
 
 class Receiver(FcmPushClient):
-    """Blink sends plain Android app_data rather than Web Push payloads."""
+    """Receive Blink's plain Android messages, and stay connected.
+
+    The library stops for good when a connection dies quietly: it keeps reading
+    the dead connection while opening the next one and counts each read as an
+    error. So its connection handling is replaced here by one simple loop.
+    """
+
+    IDLE: float = 30  # Seconds without a message before asking whether Google is there.
+    REPLY: float = 10  # Seconds to wait for that answer, a connection or a login.
+    MAX_DELAY: float = 300
+
+    def __init__(self, callback, fcm_config, credentials=None):
+        super().__init__(
+            callback,
+            fcm_config,
+            credentials,
+            config=FcmPushClientConfig(
+                server_heartbeat_interval=None, abort_on_sequential_error_count=None
+            ),
+        )
+
+    async def start(self):
+        self.stopping_lock = asyncio.Lock()
+        self.do_listen = True
+        self.tasks = [asyncio.create_task(self._listen())]
+
+    async def _reset(self):
+        raise ConnectionError("Could not send the login")
+
+    async def _listen(self):
+        loop = asyncio.get_running_loop()
+        delay = 1
+        while self.do_listen:
+            began = loop.time()
+            try:
+                await self._run_connection()
+            except Exception as err:
+                _LOGGER.debug("Alert connection ended (%s)", type(err).__name__)
+            finally:
+                self.run_state = FcmPushClientRunState.RESETTING
+                if writer := self.writer:
+                    self.writer = None
+                    # A polite close waits 30 seconds for a dead connection.
+                    writer.transport.abort()
+            if not self.do_listen:
+                return
+            if loop.time() - began > 60:
+                delay = 1
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, self.MAX_DELAY)
+
+    async def _next_message(self):
+        read = asyncio.create_task(self._receive_msg())
+        try:
+            started = self.is_started()
+            done, _ = await asyncio.wait(
+                {read}, timeout=self.IDLE if started else self.REPLY
+            )
+            if not done and started:
+                await self._send_heartbeat()
+                done, _ = await asyncio.wait({read}, timeout=self.REPLY)
+            if not done:
+                raise TimeoutError
+            return read.result()
+        finally:
+            read.cancel()
+
+    async def _run_connection(self):
+        async with asyncio.timeout(self.REPLY):
+            self.reader, self.writer = await self._open_connection(
+                MCS_HOST, MCS_PORT, get_default_context()
+            )
+        await self._login()
+        while self.do_listen:
+            message = await self._next_message()
+            self.input_stream_id += 1
+            if isinstance(message, LoginResponse):
+                if str(message.error):
+                    _LOGGER.debug("Google rejected the alert sign-in")
+                    self.do_listen = False
+                    return
+                self.run_state = FcmPushClientRunState.STARTED
+            elif isinstance(message, DataMessageStanza):
+                try:
+                    self._handle_data_message(message)
+                except Exception as err:
+                    _LOGGER.debug("Alert not understood (%s)", type(err).__name__)
+                if message.persistent_id:
+                    # Listed at the next login, so Google does not send it again.
+                    self.persistent_ids = [
+                        *self.persistent_ids[-99:],
+                        message.persistent_id,
+                    ]
+                    await self._send_selective_ack(message.persistent_id)
+            elif isinstance(message, HeartbeatPing):
+                await self._handle_ping(message)
+            elif isinstance(message, Close):
+                return
 
     def _handle_data_message(self, msg):
         if getattr(msg, "from") != SENDER or msg.category != PACKAGE:
@@ -275,7 +384,7 @@ class ActivityFeed:
         if not self.wanted or now < self.retry_after:
             return
         if self.receiver:
-            # The library also gives up silently when it cannot connect.
+            # The receiver reconnects by itself unless Google rejects it.
             alive = not any(task.done() for task in self.receiver.tasks)
             if self.receiver.do_listen and alive:
                 return
@@ -348,5 +457,3 @@ class ActivityFeed:
             self.receiver = None
             await receiver.stop()
             await asyncio.gather(*receiver.tasks, return_exceptions=True)
-            if receiver.writer:
-                receiver.writer.close()

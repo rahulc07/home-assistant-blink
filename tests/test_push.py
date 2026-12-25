@@ -1,11 +1,12 @@
 """Exercise Android push without using real credentials or connecting to Google."""
 
+import asyncio
 import json
 import time
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from firebase_messaging.proto.mcs_pb2 import DataMessageStanza
+from firebase_messaging.proto.mcs_pb2 import DataMessageStanza, LoginResponse
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.blink_security import push
@@ -118,3 +119,95 @@ async def test_iphone_style_entry_does_not_register(hass, entry, homescreen, cap
         register.assert_not_called()
     assert "Reconfigure" in caplog.text
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def alert(name):
+    msg = DataMessageStanza(
+        category=push.PACKAGE, persistent_id=name, sent=int(time.time() * 1000)
+    )
+    setattr(msg, "from", push.SENDER)
+    msg.app_data.add(key="event_type", value="button_press")
+    return msg
+
+
+class Google:
+    """Serve one scripted list of messages per connection, then go silent."""
+
+    def __init__(self, *connections):
+        self.connections = list(connections)
+        self.writers = []
+
+    async def open(self, host, port, ssl_context):
+        reader, writer = asyncio.StreamReader(), Mock(drain=AsyncMock())
+        self.writers.append(writer)
+        script = (
+            self.connections.pop(0) if self.connections else [LoginResponse(id="fake")]
+        )
+        if isinstance(script, Exception):
+            raise script
+        for index, item in enumerate(script):
+            if item is None:
+                reader.feed_eof()
+            else:
+                reader.feed_data(push.Receiver._make_packet(item, index == 0))
+        return reader, writer
+
+
+async def until(condition):
+    async with asyncio.timeout(5):
+        while not condition():  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize("ending", [[], [None]], ids=["silent", "closed"])
+async def test_receiver_survives_lost_connections(ending):
+    seen = []
+    credentials = {"gcm": {"android_id": "42", "security_token": "7"}}
+    client = push.Receiver(
+        lambda payload, name, sent: seen.append(name),
+        Mock(chrome_version="1"),
+        credentials,
+    )
+    client.IDLE = client.REPLY = 0.02
+    client.MAX_DELAY = 0
+    google = Google(
+        [LoginResponse(id="fake"), alert("one"), *ending],
+        OSError(),
+        [LoginResponse(id="fake"), *ending],
+        [LoginResponse(id="fake"), *ending],
+        [LoginResponse(id="fake"), *ending],
+        [LoginResponse(id="fake"), alert("two"), *ending],
+    )
+    sleep = asyncio.sleep
+    with (
+        patch.object(client, "_open_connection", google.open),
+        patch.object(push.asyncio, "sleep", lambda seconds: sleep(min(seconds, 0.01))),
+    ):
+        await client.start()
+        # The library gave up after three errors.
+        await until(lambda: seen == ["one", "two"])
+        assert not client.tasks[0].done()
+        google.writers[0].transport.abort.assert_called_once()
+        logins = [
+            w.write.call_args_list[0].args[0] for w in google.writers if w.write.called
+        ]
+        assert b"one" not in logins[0]
+        assert b"one" in logins[1]
+        await client.stop()
+        await asyncio.gather(*client.tasks, return_exceptions=True)
+    google.writers[-1].transport.abort.assert_called_once()
+
+
+async def test_receiver_stops_when_login_is_rejected():
+    client = push.Receiver(
+        Mock(),
+        Mock(chrome_version="1"),
+        {"gcm": {"android_id": "42", "security_token": "7"}},
+    )
+    rejected = LoginResponse(id="fake")
+    rejected.error.code = 401
+    with patch.object(client, "_open_connection", Google([rejected]).open):
+        await client.start()
+        await asyncio.wait_for(client.tasks[0], 5)
+    assert not client.do_listen
+    assert not client.is_started()
