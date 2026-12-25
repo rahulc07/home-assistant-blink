@@ -56,7 +56,10 @@ Video, events and commands all go through Blink's servers, so this needs an inte
 
 1. Open a dashboard, press the pencil, then **Add card**.
 2. Search for **Blink live view and talk** and pick your camera.
-3. Wait for moving video. Hold the button to speak, and let go to stop.
+3. Tap the picture to start live view, and wait for moving video.
+4. Hold **Hold to talk** to speak, and let go to stop.
+
+The card shows a still picture until you tap it, so opening the dashboard does not wake the camera. Live view ends after two minutes, when you leave the page, or when you press **Stop video**.
 
 If the card is not listed, reload the page. You can also add it as a manual card:
 
@@ -120,7 +123,7 @@ Outdoor, Indoor and XT cameras get snapshots, motion control, events and status,
 
 ## Good to know
 
-- **Battery:** live view keeps the camera awake for as long as a player is open. Avoid always-on dashboards with battery cameras.
+- **Battery:** live view keeps the camera awake. The Blink talk card only starts it when you tap. Other cards set to `camera_view: live` start it every time the dashboard is open, so do not use that setting with battery cameras.
 - **Changing settings while watching:** Blink refuses changes during live view, so the video pauses for several seconds. Live view in the Blink app has to be closed by hand.
 - **Doorbell snapshots** only work while its motion detection is on.
 - **Your account:** Home Assistant stores session tokens, not your password. Its backups contain those tokens, so keep them safe.

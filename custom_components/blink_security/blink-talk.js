@@ -2,6 +2,9 @@
 const blinkCamera = hass => Object.keys(hass?.states ?? {}).find(id =>
   id.startsWith('camera.') && hass.entities?.[id]?.platform === 'blink_security') ?? 'camera.';
 
+// Live view wakes the camera and drains batteries, so it needs a tap and ends by itself.
+const LIVE_MS = 120000;
+
 class BlinkTalk extends HTMLElement {
   static getStubConfig(hass) { return {entity: blinkCamera(hass)}; }
   static getConfigForm() {
@@ -16,33 +19,70 @@ class BlinkTalk extends HTMLElement {
   }
   get hass() { return this._hass; }
   getCardSize() { return this.config?.video === false ? 1 : 5; }
-  async showVideo() {
-    // Home Assistant's own live camera card, so playback works as elsewhere.
+  async show(live) {
+    clearTimeout(this.timer);
+    this.live = live;
+    this.label();
+    if (live) this.timer = setTimeout(() => this.expire(), LIVE_MS);
+    // Home Assistant's own camera card, so playback works as elsewhere.
     const config = this.config;
     const helpers = await window.loadCardHelpers?.();
-    if (!helpers || this.config !== config) return;
-    this.video = helpers.createCardElement({type: 'picture-entity', entity: this.entity, camera_view: 'live', show_state: false});
+    if (!helpers || this.config !== config || this.live !== live) return;
+    const card = {type: 'picture-entity', entity: this.entity, show_state: false, camera_view: live ? 'live' : 'auto'};
+    // The usual tap opens a dialog that starts live view, so not on the still picture.
+    if (!live) card.tap_action = card.hold_action = card.double_tap_action = {action: 'none'};
+    this.video = helpers.createCardElement(card);
     this.video.hass = this._hass;
     this.querySelector('.video').replaceChildren(this.video);
+  }
+  expire() {
+    if (this.press) this.timer = setTimeout(() => this.expire(), 5000);
+    else this.show(false);
+  }
+  // Without its own video the card is only a talk button.
+  get ready() { return this.live || this.config.video === false; }
+  label(message) {
+    this.button.textContent = message ?? (this.ready ? 'Hold to talk' : 'Start live view');
+    this.end.hidden = !this.live;
   }
   setConfig(config) {
     if (!config.entity?.startsWith('camera.')) throw Error('Specify a Blink camera entity');
     this.stop();
     this.config = config;
     this.entity = config.entity;
+    clearTimeout(this.timer);
     this.video = null;
-    this.innerHTML = `<ha-card><div class="video"></div><button style="padding:1em;width:100%;font:inherit;font-weight:500;cursor:pointer;border:0;color:var(--text-primary-color,#fff);background:var(--primary-color,#03a9f4);touch-action:none;user-select:none;-webkit-user-select:none">Hold to talk</button></ha-card>`;
-    if (config.video !== false) this.showVideo();
-    this.button = this.querySelector('button');
+    this.live = false;
+    const make = (tag, className, style, ...children) => {
+      const element = document.createElement(tag);
+      element.className = className;
+      element.style.cssText = style;
+      element.append(...children);
+      return element;
+    };
+    const style = 'padding:1em;font:inherit;font-weight:500;cursor:pointer;border:0;touch-action:none;user-select:none;-webkit-user-select:none;';
+    this.button = make('button', 'talk', `${style}flex:1;color:var(--text-primary-color,#fff);background:var(--primary-color,#03a9f4)`);
+    this.end = make('button', 'end', `${style}color:var(--primary-text-color);background:var(--secondary-background-color,#ddd)`, 'Stop video');
+    this.replaceChildren(make('ha-card', '', '', make('div', 'video', ''), make('div', '', 'display:flex', this.button, this.end)));
+    this.end.onclick = () => { this.stop(); this.show(false); };
+    this.querySelector('.video').onclick = () => { if (!this.live) this.show(true); };
+    this.button.onclick = () => { if (!this.ready) this.show(true); };
+    if (config.video === false) this.label();
+    else this.show(false);
     this.button.onpointerdown = e => {
-      if (e.button !== 0 || this.press) return;
+      if (e.button !== 0 || this.press || !this.ready) return;
       this.button.setPointerCapture(e.pointerId);
       this.start();
     };
     this.button.onpointerup = this.button.onpointercancel = this.button.onlostpointercapture = () => this.stop();
     this.button.oncontextmenu = e => e.preventDefault();
   }
-  disconnectedCallback() { this.stop(); }
+  connectedCallback() { document.addEventListener('visibilitychange', this.hide ??= () => { if (document.hidden && this.live) this.show(false); }); }
+  disconnectedCallback() {
+    this.stop();
+    document.removeEventListener('visibilitychange', this.hide);
+    if (this.live) this.show(false);
+  }
   async start() {
     if (!this.hass?.user?.is_admin) { this.button.textContent = 'Administrator only'; return; }
     const connection = this.hass.connection;
@@ -88,7 +128,7 @@ class BlinkTalk extends HTMLElement {
       if (this.press === p) this.stop(err.message || 'Microphone unavailable');
     }
   }
-  stop(message = 'Hold to talk') {
+  stop(message) {
     const p = this.press;
     if (!p) return;
     this.press = null;
@@ -99,7 +139,7 @@ class BlinkTalk extends HTMLElement {
     p.node?.disconnect();
     p.ctx?.close();
     p.unsub?.().catch(() => {});
-    this.button.textContent = message;
+    this.label(message);
   }
 }
 // The file may also have been added by hand as a dashboard resource.
