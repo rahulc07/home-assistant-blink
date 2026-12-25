@@ -112,7 +112,7 @@ This registers Home Assistant with Google and Blink as a notification client.
 | Live view | ✅ with sound | ✅ |
 | Motion events from USB | ✅ | Not yet |
 | Motion detection switch | ✅ | Not yet |
-| Push-to-talk | Audio accepted, not heard yet | Audio accepted, not heard yet |
+| Push-to-talk | ✅ | ✅ |
 | Doorbell press | – | Not yet |
 | Snapshots, arming, clip playback, other settings, saving zones | Automated tests only | Automated tests only |
 

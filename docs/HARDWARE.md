@@ -9,7 +9,7 @@ Done:
 - [x] Mini: zones read, and written back unchanged
 - [x] Mini: motion events seen in Home Assistant; motion switch during live view
 - [x] Doorbell: live view on Home Assistant OS
-- [x] Mini and Doorbell: 7 seconds of silent talk audio accepted without ending the video
+- [x] Mini and Doorbell: push-to-talk from a dashboard
 
 Remaining, safe at any time:
 
@@ -23,6 +23,5 @@ Remaining, change something (note the original value and restore it):
 - [ ] Night vision, motion sensitivity, record audio: compare with the Blink app
 - [ ] Motion zones: switch off one corner, save, and compare the position with the Blink app
 - [ ] Arm and disarm, only when it is safe
-- [ ] Push-to-talk, with someone at the camera expecting it
 - [ ] Alerts: Reconfigure, enter the key, turn on motion detection and walk past. The event's `source` should be `push`
-- [ ] Doorbell: talk, a press (`ring`) and motion
+- [ ] Doorbell: a press (`ring`) and motion
