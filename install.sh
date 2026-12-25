@@ -33,7 +33,8 @@ main() {
     trap 'rm -rf "$work" "$parent/.blink_security.new"' EXIT
 
     echo "Downloading Blink Security..."
-    wget -qO "$work/source.tar.gz" "$SOURCE" || fail "the download failed. Check the internet connection."
+    # Without a time limit, a stalled connection would hang for many minutes.
+    wget -T 30 -qO "$work/source.tar.gz" "$SOURCE" || fail "the download failed. Check the internet connection."
     mkdir "$work/source"
     tar xzf "$work/source.tar.gz" -C "$work/source" || fail "the download is damaged. Try again."
     new="$(echo "$work"/source/*/custom_components/blink_security)"

@@ -24,7 +24,7 @@ def run(tmp_path):
             "home-assistant-blink-master/custom_components/blink_security",
         )
     # Stand-ins: "download" copies the archive, "ha" records the restart.
-    scripts = {"wget": 'cp "$3" "$2"', "ha": f'echo "$@" > {tmp_path}/restarted'}
+    scripts = {"wget": 'cp "$5" "$4"', "ha": f'echo "$@" > {tmp_path}/restarted'}
     for name, body in scripts.items():
         (tools / name).write_text(f"#!/bin/sh\n{body}\n")
         (tools / name).chmod(0o755)
